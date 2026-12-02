@@ -2,6 +2,8 @@
 
 Shared inbox internal untuk **satu nomor WhatsApp Business Platform dan satu akun Instagram profesional**, dipakai bersama oleh empat anggota tim. Dibangun dengan Next.js, Neon PostgreSQL, dan API resmi Meta. Siap di-host di Vercel.
 
+Panduan setup berurutan beserta pemeriksaan hasil dan troubleshooting tersedia di [Panduan Setup Guakodingin CS](docs/SETUP_GUIDE.md).
+
 ## Yang sudah tersedia
 
 - Login anggota dengan sesi HttpOnly, kata sandi `scrypt`, dan penguncian sementara setelah gagal masuk berulang kali.
@@ -31,7 +33,7 @@ Tanpa `DATABASE_URL`, halaman awal membuka `/demo`. Akun dan chat nyata baru ter
 
 ## Hubungkan Meta
 
-Gunakan satu Meta Developer App dengan produk WhatsApp dan Instagram API with Instagram Login. Akun Instagram perlu akun profesional serta izin `instagram_business_manage_messages`. Aktifkan webhook pesan untuk kedua produk. Akun/nomor, token, dan izin harus disiapkan di Meta; kode ini tidak bisa membuatnya otomatis.
+Gunakan satu Meta Developer App dengan use case WhatsApp dan **Instagram API with Unified Login**. Akun Instagram perlu akun profesional dalam business portfolio serta izin `instagram_basic` dan `instagram_manage_messages`. Pengiriman memakai `graph.facebook.com` dengan token Business Integration System User dan ID akun Instagram profesional. Aktifkan field webhook `messages` serta subscription akun untuk kanal yang diuji. Akun/nomor, token, dan izin harus disiapkan di Meta; kode ini tidak bisa membuatnya otomatis.
 
 Isi variabel berikut di `.env.local` dan Vercel Project Settings → Environment Variables:
 
@@ -44,7 +46,7 @@ Isi variabel berikut di `.env.local` dan Vercel Project Settings → Environment
 | `WHATSAPP_PHONE_NUMBER_ID` | ID nomor WhatsApp Business Platform |
 | `WHATSAPP_ACCESS_TOKEN` | Token WhatsApp dengan izin pengiriman pesan |
 | `INSTAGRAM_ACCOUNT_ID` | ID akun Instagram profesional |
-| `INSTAGRAM_ACCESS_TOKEN` | Token Instagram dengan izin mengelola pesan |
+| `INSTAGRAM_ACCESS_TOKEN` | Token Business Integration System User dari Unified Login dengan izin pesan |
 
 Callback URL untuk keduanya:
 
@@ -71,6 +73,6 @@ Pengiriman saat ini hanya pesan teks. Lampiran masuk ditandai sebagai lampiran t
 ## Rujukan integrasi
 
 - [Meta WhatsApp Cloud API — Messages](https://www.postman.com/meta/whatsapp-business-platform/folder/13382743-ba8d099d-007e-4b52-b9f2-3cf3c60e4fbc)
-- [Meta Instagram API with Instagram Login](https://www.postman.com/meta/workspace/instagram/documentation/23987686-9386f468-7714-490f-9bfc-9442db5c8f00)
+- [Meta Instagram API with Unified Login](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/)
 - [WhatsApp Business Policy — customer service window](https://whatsappbusiness.com/policy/)
 - [Neon serverless driver](https://neon.com/docs/serverless/serverless-driver)

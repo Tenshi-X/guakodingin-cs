@@ -16,9 +16,8 @@ export async function sendMetaText(platform: "whatsapp" | "instagram", recipient
   const token = isWa ? process.env.WHATSAPP_ACCESS_TOKEN : process.env.INSTAGRAM_ACCESS_TOKEN;
   const account = isWa ? process.env.WHATSAPP_PHONE_NUMBER_ID : process.env.INSTAGRAM_ACCOUNT_ID;
   if (!token || !account) throw new Error(`Kredensial ${platform} belum diatur`);
-  const endpoint = isWa
-    ? `https://graph.facebook.com/${version()}/${account}/messages`
-    : `https://graph.instagram.com/${version()}/${account}/messages`;
+  // Instagram Unified Login uses the Facebook Graph host and an explicit Instagram account ID.
+  const endpoint = `https://graph.facebook.com/${version()}/${account}/messages`;
   const payload = isWa
     ? { messaging_product: "whatsapp", to: recipient, type: "text", text: { body: text, preview_url: false } }
     : { recipient: { id: recipient }, message: { text } };
