@@ -9,7 +9,9 @@
     "lint": "eslint src scripts eslint.config.mjs",
     "typecheck": "tsc --noEmit",
     "db:migrate": "node scripts/migrate.mjs",
-    "user:create": "node scripts/create-user.mjs"
+    "user:create": "node scripts/create-user.mjs",
+    "meta:check": "node scripts/check-instagram.mjs",
+    "meta:subscribe": "node scripts/subscribe-instagram.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.0.0",

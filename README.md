@@ -8,8 +8,9 @@ Panduan setup berurutan beserta pemeriksaan hasil dan troubleshooting tersedia d
 
 - Login anggota dengan sesi HttpOnly, kata sandi `scrypt`, dan penguncian sementara setelah gagal masuk berulang kali.
 - Inbox gabungan, pencarian, filter channel, pesan belum dibaca, status, penugasan, catatan, dan balasan cepat.
-- Balasan teks WhatsApp dan Instagram melalui API resmi Meta. Penugasan mencegah dua anggota membalas percakapan yang sama. Balasan WhatsApp bebas ditolak setelah 24 jam dari pesan masuk terakhir.
+- Balasan teks WhatsApp dan Instagram melalui API resmi Meta. Klik **Ambil percakapan** sebelum membalas chat yang belum ditugaskan. Sepuluh detik setelah balasan berhasil, chat menjadi **Menunggu** dan kembali tersedia untuk tim. Pesan pelanggan yang baru membuat chat **Aktif** lagi. Balasan WhatsApp bebas ditolak setelah 24 jam dari pesan masuk terakhir.
 - Satu webhook Meta dengan verifikasi token dan tanda tangan `X-Hub-Signature-256`. Event berulang tidak membuat pesan ganda.
+- Username dan nama pengirim Instagram diambil dari profil Meta setelah DM diterima atau percakapan dibuka. Profil disimpan di kontak; jika tidak tersedia, label ID tetap digunakan.
 - Polling dashboard 5 detik. Tampilan responsif untuk ponsel.
 - `/demo` untuk meninjau UI tanpa database atau kredensial Meta. Data demo tidak tersimpan dan tidak dikirim ke pelanggan.
 
@@ -59,8 +60,8 @@ Meta memanggil URL itu dengan metode GET untuk verifikasi dan POST untuk event p
 ## Deploy Vercel
 
 1. Hubungkan folder ini ke repo Git lalu push ke GitHub, kemudian impor repo tersebut ke Vercel sebagai proyek Next.js. Alternatifnya, deploy langsung dengan Vercel CLI.
-2. Isi seluruh variabel lingkungan di atas, lalu deploy.
-3. Jalankan migrasi terhadap database Neon produksi dari komputer lokal memakai `DATABASE_URL` produksi. Perintah migrasi aman dijalankan berulang karena menggunakan `IF NOT EXISTS`.
+2. Jalankan `npm run db:migrate` terhadap database Neon produksi sebelum deploy. Pastikan `DATABASE_URL` di `.env.local` mengarah ke database target. Jalankan kembali migrasi ini saat memperbarui versi yang menambahkan pelepasan penugasan otomatis.
+3. Isi seluruh variabel lingkungan di atas, lalu deploy.
 4. Buat empat akun anggota dengan `npm run user:create` menggunakan database produksi.
 5. Daftarkan callback webhook dan uji dari Meta Developer Dashboard.
 

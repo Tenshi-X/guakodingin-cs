@@ -47,6 +47,12 @@ CREATE TABLE IF NOT EXISTS conversations (
 CREATE INDEX IF NOT EXISTS conversations_last_message_idx ON conversations(last_message_at DESC);
 CREATE INDEX IF NOT EXISTS conversations_assigned_idx ON conversations(assigned_to, status);
 
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS reply_release_at timestamptz;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS reply_send_until timestamptz;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS last_inbound_message_id uuid;
+CREATE INDEX IF NOT EXISTS conversations_reply_release_idx ON conversations(reply_release_at)
+  WHERE reply_release_at IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS messages (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,

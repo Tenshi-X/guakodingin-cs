@@ -2,7 +2,7 @@ import { db } from "./db";
 import type { Agent, Conversation, InboxMessage } from "./types";
 
 type Row = Record<string, unknown>;
-const iso = (value: unknown) => new Date(String(value)).toISOString();
+const iso = (value: unknown) => (value instanceof Date ? value : new Date(String(value))).toISOString();
 
 function conversation(row: Row): Conversation {
   return {
@@ -13,6 +13,7 @@ function conversation(row: Row): Conversation {
     status: row.status as Conversation["status"],
     assignedTo: row.assigned_to ? String(row.assigned_to) : null,
     assignedName: row.assigned_name ? String(row.assigned_name) : null,
+    replyReleaseAt: row.reply_release_at ? iso(row.reply_release_at) : null,
     notes: String(row.notes), unreadCount: Number(row.unread_count),
     lastMessageAt: iso(row.last_message_at),
     lastInboundAt: row.last_inbound_at ? iso(row.last_inbound_at) : null,
@@ -20,8 +21,18 @@ function conversation(row: Row): Conversation {
   };
 }
 
+export async function releaseExpiredReplies(id?: string) {
+  const sql = db();
+  await sql`UPDATE conversations SET status = 'pending', assigned_to = NULL,
+    reply_release_at = NULL, reply_send_until = NULL, updated_at = now()
+    WHERE reply_release_at <= now()
+      AND (reply_send_until IS NULL OR reply_send_until <= now())
+      AND (${id ?? null}::uuid IS NULL OR id = ${id ?? null}::uuid)`;
+}
+
 export async function listInbox() {
   const sql = db();
+  await releaseExpiredReplies();
   const [rows, users] = await Promise.all([
     sql`SELECT c.*, t.platform, t.external_id, t.name AS contact_name, t.username, t.phone,
       u.name AS assigned_name
@@ -35,6 +46,7 @@ export async function listInbox() {
 
 export async function getConversation(id: string) {
   const sql = db();
+  await releaseExpiredReplies(id);
   const rows = await sql`SELECT c.*, t.platform, t.external_id, t.name AS contact_name,
     t.username, t.phone, u.name AS assigned_name
     FROM conversations c JOIN contacts t ON t.id = c.contact_id
@@ -70,36 +82,45 @@ export async function ingestMessage(input: {
   kind: "text" | "media" | "unsupported";
   timestamp: Date;
 }) {
-  // A single statement keeps contact, conversation and message creation together.
-  // ON CONFLICT makes Meta webhook retries harmless.
   const sql = db();
-  await sql`
+  const timestamp = input.timestamp.toISOString();
+  // A separate statement makes the new conversation visible to the message update in this transaction.
+  await sql.transaction([
+    sql`
     WITH contact AS (
       INSERT INTO contacts (platform, external_id, name, username, phone)
       VALUES (${input.platform}, ${input.externalContactId}, ${input.contactName},
         ${input.username ?? null}, ${input.phone ?? null})
       ON CONFLICT (platform, external_id) DO UPDATE SET
-        name = CASE WHEN EXCLUDED.name = contacts.external_id THEN contacts.name ELSE EXCLUDED.name END,
+        name = CASE WHEN EXCLUDED.name = contacts.external_id
+          OR (contacts.platform = 'instagram' AND EXCLUDED.name = 'Instagram ' || contacts.external_id)
+          THEN contacts.name ELSE EXCLUDED.name END,
         username = COALESCE(EXCLUDED.username, contacts.username),
         phone = COALESCE(EXCLUDED.phone, contacts.phone)
       RETURNING id
-    ), thread AS (
-      INSERT INTO conversations (contact_id, last_message_at)
-      SELECT id, ${input.timestamp.toISOString()}::timestamptz FROM contact
-      ON CONFLICT (contact_id) DO UPDATE SET updated_at = now()
-      RETURNING id
-    ), inserted AS (
+    )
+    INSERT INTO conversations (contact_id, last_message_at)
+    SELECT id, ${timestamp}::timestamptz FROM contact
+    ON CONFLICT (contact_id) DO NOTHING`,
+    sql`WITH inserted AS (
       INSERT INTO messages (conversation_id, external_id, direction, kind, body, status, created_at)
-      SELECT id, ${input.externalMessageId}, 'inbound', ${input.kind}, ${input.body},
-        'sent', ${input.timestamp.toISOString()}::timestamptz FROM thread
+      SELECT c.id, ${input.externalMessageId}, 'inbound', ${input.kind}, ${input.body},
+        'sent', ${timestamp}::timestamptz
+      FROM conversations c JOIN contacts t ON t.id = c.contact_id
+      WHERE t.platform = ${input.platform} AND t.external_id = ${input.externalContactId}
       ON CONFLICT (external_id) DO NOTHING
-      RETURNING conversation_id
+      RETURNING conversation_id, id
     )
     UPDATE conversations c SET
       status = 'open', unread_count = c.unread_count + 1,
-      last_inbound_at = GREATEST(COALESCE(c.last_inbound_at, ${input.timestamp.toISOString()}::timestamptz), ${input.timestamp.toISOString()}::timestamptz),
-      last_message_at = GREATEST(c.last_message_at, ${input.timestamp.toISOString()}::timestamptz),
-      last_message_preview = CASE WHEN ${input.timestamp.toISOString()}::timestamptz >= c.last_message_at THEN ${input.body.slice(0, 160)} ELSE c.last_message_preview END,
+      assigned_to = CASE WHEN c.reply_release_at <= clock_timestamp()
+        AND (c.reply_send_until IS NULL OR c.reply_send_until <= clock_timestamp())
+        THEN NULL ELSE c.assigned_to END,
+      reply_release_at = NULL, last_inbound_message_id = inserted.id,
+      last_inbound_at = GREATEST(c.last_inbound_at, ${timestamp}::timestamptz),
+      last_message_at = GREATEST(c.last_message_at, ${timestamp}::timestamptz),
+      last_message_preview = CASE WHEN ${timestamp}::timestamptz >= c.last_message_at THEN ${input.body.slice(0, 160)} ELSE c.last_message_preview END,
       updated_at = now()
-    FROM inserted WHERE c.id = inserted.conversation_id`;
+    FROM inserted WHERE c.id = inserted.conversation_id`,
+  ]);
 }

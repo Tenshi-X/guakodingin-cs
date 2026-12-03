@@ -1,5 +1,6 @@
 export type Platform = "whatsapp" | "instagram";
 export type ConversationStatus = "open" | "pending" | "closed";
+export const REPLY_RELEASE_SECONDS = 10;
 export type MessageStatus = "pending" | "sent" | "failed" | "delivered" | "read";
 
 export type Agent = { id: string; name: string; email: string; role: "owner" | "agent" };
@@ -14,6 +15,7 @@ export type Conversation = {
   status: ConversationStatus;
   assignedTo: string | null;
   assignedName: string | null;
+  replyReleaseAt?: string | null;
   notes: string;
   unreadCount: number;
   lastMessageAt: string;

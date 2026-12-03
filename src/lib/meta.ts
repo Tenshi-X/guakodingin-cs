@@ -2,6 +2,36 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 const version = () => process.env.META_API_VERSION || "v25.0";
 
+export type InstagramProfile = { name: string | null; username: string | null };
+
+export async function getInstagramProfile(senderId: string): Promise<InstagramProfile | null> {
+  const token = process.env.INSTAGRAM_ACCESS_TOKEN;
+  if (!token || !/^\d+$/.test(senderId)) return null;
+  try {
+    const response = await fetch(`https://graph.facebook.com/${version()}/${senderId}?fields=name,username`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(4000),
+    });
+    const result = await response.json().catch(() => null) as {
+      name?: unknown; username?: unknown; error?: { code?: unknown };
+    } | null;
+    if (!response.ok || !result || result.error) {
+      console.warn("Instagram profile lookup failed", {
+        status: response.status,
+        code: typeof result?.error?.code === "number" ? result.error.code : undefined,
+      });
+      return null;
+    }
+    const rawUsername = typeof result.username === "string" ? result.username.trim() : "";
+    const username = /^[a-z\d._]{1,64}$/i.test(rawUsername) ? rawUsername : null;
+    const name = typeof result.name === "string" ? result.name.trim().slice(0, 120) || null : null;
+    return name || username ? { name, username } : null;
+  } catch {
+    console.warn("Instagram profile lookup could not complete");
+    return null;
+  }
+}
+
 export function validMetaSignature(body: string, signature: string | null) {
   const secret = process.env.META_APP_SECRET;
   if (!secret || !signature?.startsWith("sha256=")) return false;
@@ -23,7 +53,7 @@ export async function sendMetaText(platform: "whatsapp" | "instagram", recipient
     : { recipient: { id: recipient }, message: { text } };
   const response = await fetch(endpoint, {
     method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify(payload), cache: "no-store",
+    body: JSON.stringify(payload), cache: "no-store", signal: AbortSignal.timeout(15000),
   });
   const result = await response.json().catch(() => ({})) as Record<string, unknown>;
   if (!response.ok) {

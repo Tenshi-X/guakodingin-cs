@@ -249,7 +249,7 @@ Untuk POST, isi Body **x-www-form-urlencoded**: `subscribed_fields` = `messages`
 
 Percakapan dimulai oleh pengguna yang mengirim pesan ke akun bisnis. Uji balasan segera dalam jendela pesan yang berlaku. Kode sekarang tidak mengirim tag `HUMAN_AGENT`.
 
-**Hasil tahap ini:** pesan nyata masuk ke database/inbox dan balasan diterima di akun uji. Tanda Verified atau HTTP 200 saja belum cukup. Nama kontak yang masih berupa `Instagram ID` sesuai keterbatasan kode saat ini.
+**Hasil tahap ini:** pesan nyata masuk ke database/inbox dan balasan diterima di akun uji. Tanda Verified atau HTTP 200 saja belum cukup. Aplikasi mengambil nama dan username pengirim lewat User Profile API di latar belakang setelah pesan diterima atau percakapan yang belum memiliki username dibuka. Setelah profil tersimpan, polling berikutnya menampilkan `@username` di daftar dan header serta nama/username di detail kontak. Jika Meta tidak menyediakan profil atau permintaan gagal, pesan tetap diproses dan label `Instagram ID` menjadi fallback; pengambilan profil yang gagal dibatasi selama 15 menit pada instance server yang sama.
 
 ## 8. Hubungkan WhatsApp memakai nomor pengujian Meta
 
@@ -333,11 +333,13 @@ Gunakan akun/browser terpisah agar sesinya tidak saling menggantikan.
 | Skenario | Langkah | Hasil yang harus terlihat |
 | --- | --- | --- |
 | Login anggota | Login satu owner dan tiga agent | Semua masuk dengan nama akun masing-masing |
-| Pesan masuk | Kirim teks dari akun pelanggan uji di masing-masing kanal | Kanal, isi, dan waktu pesan tampil; tetap ada setelah reload |
-| Ambil chat | Agent A mengambil percakapan | Penanggung jawab berubah menjadi A |
+| Pesan masuk | Kirim teks dari akun pelanggan uji di masing-masing kanal | Chat menjadi Aktif. Kanal, isi, dan waktu pesan tetap tampil setelah reload |
+| Ambil chat | Agent A mencoba membalas sebelum dan setelah klik **Ambil percakapan** | Balasan baru tersedia setelah chat masuk ke **Ditugaskan ke saya** milik A |
 | Cegah balas ganda | Agent B mencoba membalas chat milik A | Pengiriman ditolak dan tidak ada balasan B yang sampai ke pelanggan |
+| Lepas penugasan otomatis | A kirim balasan dan tunggu 10 detik | Chat menjadi Menunggu, keluar dari bucket A, dan dapat diambil B |
+| Pesan baru saat jeda | Pelanggan mengirim pesan lagi sebelum jeda berakhir | Chat tetap Aktif dan masih ditangani A |
 | Pindah penanggung jawab | A menyerahkan ke B, atau owner melakukan penugasan | B dapat membalas; A tidak dapat membalas selama chat milik B |
-| Owner membalas | Owner ingin membalas percakapan milik agent | Owner harus memindahkan penugasan ke dirinya terlebih dahulu |
+| Owner membalas | Owner ingin membalas percakapan milik agent | Owner dapat melepas penugasan, lalu menekan **Ambil percakapan** |
 | Catatan | Penanggung jawab/owner menyimpan catatan lalu reload | Catatan tetap tersimpan |
 | Status | Ubah menjadi Menunggu, lalu Selesai | Status berubah dan chat tersedia pada filter yang sesuai |
 | Balasan cepat | Pilih Salam/Portofolio/Penawaran, periksa isi, lalu kirim | Teks yang dipilih diterima pelanggan |
@@ -367,6 +369,26 @@ Nama variabel harus sama persis dengan kode. Jangan memberi prefix `NEXT_PUBLIC_
 Untuk pengembangan lokal yang juga mengirim pesan, isi nilai kanal terkait di `.env.local` dan restart `npm run dev`. Webhook Meta tetap diarahkan ke domain publik yang terdaftar; localhost tidak menerima event internet secara langsung.
 
 ## Jika ada masalah
+
+Jika tombol **Test** Meta menghasilkan HTTP 200 tetapi DM nyata tidak membuat request baru, periksa konfigurasi akun dan akses pesan. Dari folder project, jalankan:
+
+```powershell
+npm run meta:check -- META_APP_ID
+```
+
+Ganti `META_APP_ID` dengan App ID dari dashboard Meta. Perintah membaca `.env.local` dan melakukan GET ke Meta untuk memeriksa validitas token, izin `instagram_manage_messages`, akses ke ID akun yang dikonfigurasi, serta subscription app dan field `messages`. Nilai token, secret, dan respons error mentah tidak dicetak. Hasil `pass` pada pemeriksaan API tetap perlu dilengkapi pemeriksaan **Allow access to messages** di akun penerima serta mode/role app. Bila tidak ada koneksi internet, status akan menjadi `error`; itu belum membuktikan konfigurasi Meta salah.
+
+Jika token, app, izin, dan ID akun semuanya `pass`, tetapi `app_subscribed_to_account` atau `messages_subscribed` bernilai `fail`, aktifkan subscription akun:
+
+```powershell
+npm run meta:subscribe -- META_APP_ID
+```
+
+Perintah ini memeriksa identitas dan akses terlebih dahulu, lalu melakukan POST untuk mengaktifkan field `messages`. Field subscription app yang sudah ada tetap disertakan. Sesudah Meta menerima perubahan, perintah memeriksa ulang hasilnya lewat GET; target hasilnya `enabled_and_verified` dan kedua pemeriksaan subscription bernilai `pass`. Perintah dijalankan di laptop dan langsung mengubah subscription di Meta. Setelah berhasil, kirim DM baru dari akun tester dan periksa Request Logs serta inbox.
+
+Jika hasilnya `accepted_not_verified`, POST sudah diterima Meta tetapi hasil GET belum mengonfirmasi app dan field. Jalankan `meta:check` kembali dan periksa `account_subscription_details`: ringkasan ini hanya menampilkan ID/nama app, field subscription, serta apakah masih ada halaman hasil berikutnya. Daftar kosong menghasilkan `fail`; daftar berisi identitas yang belum cocok atau belum lengkap menghasilkan `unknown`, agar tidak keliru dianggap sebagai subscription yang pasti tidak ada. Jangan mengulang perubahan subscription sebelum membaca hasil pemeriksaan ini.
+
+Di Vercel, pilih **Request Logs** untuk melihat request HTTP. **Runtime Logs** terutama memperlihatkan output aplikasi dan error. Kirim DM nyata setelah membuka tampilan Live untuk membedakannya dari notifikasi contoh tombol Test.
 
 | Gejala | Yang diperiksa |
 | --- | --- |

@@ -1,7 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { ingestMessage } from "@/lib/inbox";
 import { validMetaSignature } from "@/lib/meta";
 import { db } from "@/lib/db";
+import { refreshInstagramContactProfile } from "@/lib/instagram-contacts";
 
 export const runtime = "nodejs";
 
@@ -45,6 +46,7 @@ export async function POST(request: NextRequest) {
   try { event = JSON.parse(raw); } catch { return NextResponse.json({ error: "Invalid JSON" }, { status: 400 }); }
   if (!Array.isArray(event.entry)) return NextResponse.json({ ok: true });
 
+  const instagramContacts = new Set<string>();
   for (const entry of event.entry) {
     if (event.object === "whatsapp_business_account") {
       for (const change of entry.changes || []) {
@@ -74,8 +76,14 @@ export async function POST(request: NextRequest) {
         await ingestMessage({ platform: "instagram", externalContactId: item.sender.id,
           contactName: `Instagram ${item.sender.id}`, externalMessageId: message.mid,
           body, kind, timestamp: timestamp(item.timestamp) });
+        instagramContacts.add(item.sender.id);
       }
     }
+  }
+  if (instagramContacts.size) {
+    after(async () => {
+      for (const senderId of instagramContacts) await refreshInstagramContactProfile(senderId);
+    });
   }
   return NextResponse.json({ ok: true });
 }
