@@ -57,9 +57,9 @@ function totals(rows: TrafficTotals[]) {
 function formatDay(day: string) { return dayLabel.format(new Date(`${day}T00:00:00.000Z`)); }
 
 function TrafficChart({ traffic, period }: { traffic: DashboardSnapshot["traffic"]; period: TrafficPeriod }) {
-  const [selectedDay, setSelectedDay] = useState("");
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const days = Array.from(new Set(traffic.map((row) => row.day)), (day) => ({ day, ...totals(traffic.filter((item) => item.day === day)) }));
-  const selected = days.find(({ day }) => day === selectedDay) ?? days.at(-1);
+  const selected = days.find(({ day }) => day === selectedDay);
   const max = Math.max(1, ...days.flatMap(({ incoming, outgoing }) => [incoming, outgoing]));
   return <section className="dashboard-panel dashboard-trend" aria-labelledby="traffic-title">
     <div className="dashboard-section-heading"><div><h2 id="traffic-title">Tren pesan harian</h2><p>{period} hari terakhir dalam WIB</p></div>
@@ -67,16 +67,23 @@ function TrafficChart({ traffic, period }: { traffic: DashboardSnapshot["traffic
     {max === 1 && days.every(({ incoming, outgoing }) => incoming + outgoing === 0)
       ? <div className="dashboard-chart-empty"><Activity size={24} aria-hidden="true" /><p>Belum ada pesan masuk atau balasan terkirim.</p></div>
       : <>
+        <p>{selected ? "Pilih lagi tanggal yang sama untuk menutup rincian." : "Pilih tanggal untuk melihat rincian."}</p>
         <div className="dashboard-chart-scroll"><div className="dashboard-chart" style={{ "--chart-days": days.length } as CSSProperties}>
-          {days.map(({ day, incoming, outgoing, failed }) => <button key={day} type="button" aria-pressed={selected?.day === day}
-            aria-label={`${formatDay(day)}, ${incoming} masuk, ${outgoing} terkirim, ${failed} gagal`} onClick={() => setSelectedDay(day)}>
-            <span aria-hidden="true" className="dashboard-bars"><i style={{ height: `${incoming / max * 100}%` }} /><i style={{ height: `${outgoing / max * 100}%` }} /></span>
-            <time dateTime={day}>{formatDay(day)}</time>
-          </button>)}
+          {days.map(({ day, incoming, outgoing, failed }) => {
+            const isSelected = selected?.day === day;
+            return <button key={day} type="button" aria-pressed={isSelected}
+              aria-label={`${formatDay(day)}, ${incoming} masuk, ${outgoing} terkirim, ${failed} gagal`}
+              onClick={() => setSelectedDay((current) => current === day ? null : day)}>
+              <span aria-hidden="true" className="dashboard-bars"><i style={{ height: `${incoming / max * 100}%` }} /><i style={{ height: `${outgoing / max * 100}%` }} /></span>
+              <time dateTime={day}>{formatDay(day)}</time>
+            </button>;
+          })}
         </div></div>
-        {selected && <div className="dashboard-day-detail" aria-live="polite"><strong>{formatDay(selected.day)}</strong>
-          <span>{number.format(selected.incoming)} masuk</span><span>{number.format(selected.outgoing)} terkirim</span><span>{number.format(selected.failed)} gagal</span>
-        </div>}
+        <div aria-live="polite">
+          {selected && <div className="dashboard-day-detail"><strong>{formatDay(selected.day)}</strong>
+            <span>{number.format(selected.incoming)} masuk</span><span>{number.format(selected.outgoing)} terkirim</span><span>{number.format(selected.failed)} gagal</span>
+          </div>}
+        </div>
       </>}
   </section>;
 }

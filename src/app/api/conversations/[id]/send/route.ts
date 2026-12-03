@@ -87,7 +87,7 @@ export async function POST(request: NextRequest, { params }: Params) {
   }
 
   await sql.transaction([
-    sql`UPDATE conversations SET status = 'open', reply_send_until = NULL,
+    sql`UPDATE conversations SET status = 'open', pending_since = NULL, reply_send_until = NULL,
       reply_release_at = CASE WHEN last_inbound_message_id IS NOT DISTINCT FROM ${pending.last_inbound_message_id}::uuid
         THEN clock_timestamp() + ${REPLY_RELEASE_SECONDS} * interval '1 second' ELSE NULL END,
       last_message_at = GREATEST(last_message_at, ${pending.created_at}::timestamptz),

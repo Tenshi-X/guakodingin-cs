@@ -53,8 +53,13 @@ CREATE INDEX IF NOT EXISTS conversations_assigned_idx ON conversations(assigned_
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS reply_release_at timestamptz;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS reply_send_until timestamptz;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS last_inbound_message_id uuid;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS pending_since timestamptz;
+UPDATE conversations SET pending_since = GREATEST(last_message_at, updated_at)
+  WHERE status = 'pending' AND pending_since IS NULL;
 CREATE INDEX IF NOT EXISTS conversations_reply_release_idx ON conversations(reply_release_at)
   WHERE reply_release_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS conversations_pending_since_idx ON conversations(pending_since)
+  WHERE status = 'pending';
 
 CREATE TABLE IF NOT EXISTS messages (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

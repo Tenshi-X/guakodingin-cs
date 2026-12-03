@@ -11,6 +11,7 @@ Panduan setup berurutan beserta pemeriksaan hasil dan troubleshooting tersedia d
 - **Dashboard** menampilkan tren harian, percakapan unik, rincian channel, kondisi inbox, serta anggota online dan pekerjaan per CS. Trafik bisa difilter ke WhatsApp atau Instagram selama 7, 14, atau 30 hari kalender terakhir dalam WIB.
 - **Catatan Tim** berisi judul, teks yang bisa disalin, dan satu lampiran opsional hingga 10 MB. Semua anggota yang masuk dapat mencari, membuat, mengedit, menghapus, dan mengunduh catatan tim.
 - Balasan teks WhatsApp dan Instagram melalui API resmi Meta. Klik **Ambil percakapan** sebelum membalas chat yang belum ditugaskan. Sepuluh detik setelah balasan berhasil, chat menjadi **Pending** dan kembali tersedia untuk tim. Pesan pelanggan yang baru membuat chat **Aktif** lagi. Balasan WhatsApp bebas ditolak setelah 24 jam dari pesan masuk terakhir.
+- Chat otomatis menjadi **Selesai** setelah 7 hari berstatus **Pending**. Untuk chat yang sudah Pending sebelum migrasi, hitungan memakai waktu aktivitas terakhir yang tercatat. Pesan baru dari pelanggan membuka kembali percakapan.
 - Satu webhook Meta dengan verifikasi token dan tanda tangan `X-Hub-Signature-256`. Event berulang tidak membuat pesan ganda.
 - Username dan nama pengirim Instagram diambil dari profil Meta setelah DM diterima atau percakapan dibuka. Profil disimpan di kontak; jika tidak tersedia, label ID tetap digunakan.
 - Polling dashboard 5 detik. Tampilan responsif untuk ponsel.
@@ -61,7 +62,7 @@ Meta memanggil URL itu dengan metode GET untuk verifikasi dan POST untuk event p
 
 ## Deploy Vercel
 
-Lampiran chat masuk dan keluar bisa diakses hingga 30 hari, dengan batas 4 MB per file. Jalankan migrasi sebelum deployment. Saat inbox aktif, aplikasi membersihkan file yang sudah kedaluwarsa. Isi `CRON_SECRET` dengan nilai acak di environment Production Vercel agar pembersihan juga berjalan saat inbox tidak aktif, setiap hari pada pukul 03.00 WIB. Pesan, caption, dan Catatan Tim tetap tersimpan.
+Lampiran chat masuk dan keluar bisa diakses hingga 30 hari, dengan batas 4 MB per file. Jalankan migrasi sebelum deployment. Saat inbox aktif, aplikasi membersihkan file yang sudah kedaluwarsa dan menutup chat Pending yang mencapai 7 hari. Isi `CRON_SECRET` dengan nilai acak di environment Production Vercel agar keduanya juga diperiksa saat inbox tidak aktif, setiap hari pada pukul 03.00 WIB. Pesan, caption, dan Catatan Tim tetap tersimpan.
 
 1. Hubungkan folder ini ke repo Git lalu push ke GitHub, kemudian impor repo tersebut ke Vercel sebagai proyek Next.js. Alternatifnya, deploy langsung dengan Vercel CLI.
 2. Jalankan `npm run db:migrate` terhadap database Neon produksi sebelum deploy. Pastikan `DATABASE_URL` di `.env.local` mengarah ke database target. Jalankan kembali migrasi ini bila pembaruan aplikasi menambahkan perubahan skema, termasuk untuk lampiran Catatan Tim hingga 10 MB.

@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { purgeExpiredChatAttachments } from "@/lib/chat-attachments";
+import { syncConversationStatuses } from "@/lib/inbox";
 
 export async function GET(request: NextRequest) {
   const secret = process.env.CRON_SECRET;
@@ -10,5 +11,6 @@ export async function GET(request: NextRequest) {
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
     return new NextResponse(null, { status: 401 });
   }
-  return NextResponse.json({ removed: await purgeExpiredChatAttachments() });
+  const [removed, closedConversations] = await Promise.all([purgeExpiredChatAttachments(), syncConversationStatuses()]);
+  return NextResponse.json({ removed, closedConversations });
 }

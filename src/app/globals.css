@@ -114,8 +114,8 @@
 .dashboard-chart-scroll{margin-top:12px;overflow-x:auto;padding:5px 3px 7px;scrollbar-color:#9eb7a8 #edf4ef}
 .dashboard-chart{display:grid;grid-template-columns:repeat(var(--chart-days),minmax(var(--chart-column,39px),1fr));min-width:max-content;gap:2px;background:repeating-linear-gradient(to top,#ebf1ec 0 1px,transparent 1px 25%);background-size:100% 152px;background-position:top;background-repeat:no-repeat}
 .dashboard-chart button{display:grid;grid-template-rows:152px 30px;justify-items:center;align-items:center;border:1px solid transparent;border-radius:7px;background:transparent;color:#415c50;padding:0 2px;font-size:11px;white-space:nowrap}
-.dashboard-chart button:hover,.dashboard-chart button[aria-pressed=true]{background:#e8f4ec}
-.dashboard-chart button[aria-pressed=true]{border-color:#97bba7}
+.dashboard-chart button:hover{background:#f1f7f2}
+.dashboard-chart button[aria-pressed=true]{background:#e8f4ec;border-color:#97bba7}
 .dashboard-chart button:focus-visible{outline-offset:-2px}
 .dashboard-bars{align-self:stretch;display:flex;align-items:flex-end;justify-content:center;gap:3px;width:100%;padding:0 4px}
 .dashboard-bars i{width:min(38%,28px);border-radius:3px 3px 0 0;background:#207556}

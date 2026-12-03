@@ -1,7 +1,7 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { getSession, sameOrigin } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { getConversation, getMessages, releaseExpiredReplies } from "@/lib/inbox";
+import { getConversation, getMessages, syncConversationStatuses } from "@/lib/inbox";
 import { refreshInstagramContactProfile } from "@/lib/instagram-contacts";
 
 type Params = { params: Promise<{ id: string }> };
@@ -27,12 +27,13 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   if (!uuid.test(id)) return NextResponse.json({ error: "ID tidak valid" }, { status: 400 });
   const input = await request.json().catch(() => ({}));
   const sql = db();
-  await releaseExpiredReplies(id);
+  await syncConversationStatuses(id);
   let rows;
   switch (input.action) {
     case "claim":
       rows = await sql`UPDATE conversations SET assigned_to = ${user.id},
         status = CASE WHEN assigned_to IS NULL AND status = 'pending' THEN 'open' ELSE status END,
+        pending_since = CASE WHEN assigned_to IS NULL AND status = 'pending' THEN NULL ELSE pending_since END,
         updated_at = now()
         WHERE id = ${id} AND (assigned_to IS NULL OR assigned_to = ${user.id}) RETURNING id`;
       break;
@@ -53,6 +54,8 @@ export async function PATCH(request: NextRequest, { params }: Params) {
       if (!["open", "pending", "closed"].includes(input.status))
         return NextResponse.json({ error: "Status tidak valid" }, { status: 400 });
       rows = await sql`UPDATE conversations SET status = ${input.status},
+        pending_since = CASE WHEN ${input.status} = 'pending' THEN
+          CASE WHEN status = 'pending' THEN COALESCE(pending_since, now()) ELSE now() END END,
         reply_release_at = CASE WHEN status = ${input.status} THEN reply_release_at ELSE NULL END, updated_at = now()
         WHERE id = ${id} AND (assigned_to IS NULL OR assigned_to = ${user.id} OR ${user.role} = 'owner')
           AND (reply_send_until IS NULL OR reply_send_until <= clock_timestamp()) RETURNING id`;

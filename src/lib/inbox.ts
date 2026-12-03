@@ -22,18 +22,26 @@ function conversation(row: Row): Conversation {
   };
 }
 
-export async function releaseExpiredReplies(id?: string) {
+export async function syncConversationStatuses(id?: string) {
   const sql = db();
-  await sql`UPDATE conversations SET status = 'pending', assigned_to = NULL,
-    reply_release_at = NULL, reply_send_until = NULL, updated_at = now()
-    WHERE reply_release_at <= now()
+  const [result] = await sql`WITH transitioned AS (
+    UPDATE conversations SET
+      status = CASE WHEN COALESCE(pending_since, reply_release_at) <= now() - interval '168 hours'
+        THEN 'closed' ELSE 'pending' END,
+      pending_since = CASE WHEN COALESCE(pending_since, reply_release_at) > now() - interval '168 hours'
+        THEN COALESCE(pending_since, reply_release_at) END,
+      assigned_to = NULL, reply_release_at = NULL, reply_send_until = NULL, updated_at = now()
+    WHERE (reply_release_at <= now() OR (status = 'pending' AND pending_since <= now() - interval '168 hours'))
       AND (reply_send_until IS NULL OR reply_send_until <= now())
-      AND (${id ?? null}::uuid IS NULL OR id = ${id ?? null}::uuid)`;
+      AND (${id ?? null}::uuid IS NULL OR id = ${id ?? null}::uuid)
+    RETURNING status
+  ) SELECT count(*)::integer AS closed FROM transitioned WHERE status = 'closed'`;
+  return Number(result.closed);
 }
 
 export async function listInbox() {
   const sql = db();
-  await releaseExpiredReplies();
+  await syncConversationStatuses();
   const [rows, users] = await Promise.all([
     sql`WITH cleared AS (${expiredChatAttachments(sql)})
       SELECT c.*, t.platform, t.external_id, t.name AS contact_name, t.username, t.phone,
@@ -48,7 +56,7 @@ export async function listInbox() {
 
 export async function getConversation(id: string) {
   const sql = db();
-  await releaseExpiredReplies(id);
+  await syncConversationStatuses(id);
   const rows = await sql`SELECT c.*, t.platform, t.external_id, t.name AS contact_name,
     t.username, t.phone, u.name AS assigned_name
     FROM conversations c JOIN contacts t ON t.id = c.contact_id
@@ -126,7 +134,7 @@ export async function ingestMessage(input: {
       RETURNING conversation_id, id
     )
     UPDATE conversations c SET
-      status = 'open', unread_count = c.unread_count + 1,
+      status = 'open', pending_since = NULL, unread_count = c.unread_count + 1,
       assigned_to = CASE WHEN c.reply_release_at <= clock_timestamp()
         AND (c.reply_send_until IS NULL OR c.reply_send_until <= clock_timestamp())
         THEN NULL ELSE c.assigned_to END,

@@ -1,9 +1,9 @@
 import { db } from "./db";
-import { releaseExpiredReplies } from "./inbox";
+import { syncConversationStatuses } from "./inbox";
 import { DASHBOARD_TIME_ZONE, PRESENCE_MINUTES, type DashboardSnapshot, type ChannelTraffic, type TrafficChannel, type TrafficPeriod, type TrafficRow } from "./dashboard-types";
 
 export async function getDashboard(period: TrafficPeriod, channel: TrafficChannel): Promise<DashboardSnapshot> {
-  await releaseExpiredReplies();
+  await syncConversationStatuses();
   const sql = db();
   const settings = sql`SELECT zone, (now() AT TIME ZONE zone)::date AS today, ${period - 1}::integer AS days_back
     FROM (VALUES (${DASHBOARD_TIME_ZONE}::text)) AS timezone(zone)`;
