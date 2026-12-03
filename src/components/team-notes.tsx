@@ -2,10 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Copy, Download, FileText, Plus, Search, StickyNote } from "lucide-react";
-import { MAX_NOTE_BODY, MAX_NOTE_FILE_BYTES, MAX_NOTE_TITLE, type NoteKind, type TeamNote } from "@/lib/team-note-types";
+import { MAX_NOTE_BODY, MAX_NOTE_FILE_BYTES, MAX_NOTE_TITLE, type TeamNote } from "@/lib/team-note-types";
 
 type LocalNote = TeamNote & { file?: File };
-const noteKindLabel: Record<NoteKind, string> = { template: "Template chat", note: "Catatan / dokumen" };
 
 async function notesRequest(path: string, init?: RequestInit) {
   const response = await fetch(`/api/team-notes${path}`, { cache: "no-store", ...init });
@@ -58,7 +57,7 @@ export default function TeamNotes({ active, demo, userName, sidebarButton }: {
       const upload = data.get("file");
       const file = upload instanceof File && upload.name ? upload : data.get("removeFile") === "true" ? undefined : current?.file;
       const updated = {
-        id: current?.id ?? crypto.randomUUID(), kind: data.get("kind") as NoteKind,
+        id: current?.id ?? crypto.randomUUID(),
         title: String(data.get("title")).trim(), body: String(data.get("body")).trim(),
         file, fileName: file?.name ?? null, revision: (current?.revision ?? 0) + 1,
         updatedBy: userName, updatedAt: new Date().toISOString(),
@@ -84,11 +83,11 @@ export default function TeamNotes({ active, demo, userName, sidebarButton }: {
     addButton.current?.focus();
   }
 
-  async function copyTemplate(note: TeamNote) {
+  async function copyText(note: TeamNote) {
     setStatus("");
     try {
       await navigator.clipboard.writeText(note.body);
-      setStatus(`Template ${note.title} disalin.`);
+      setStatus("Teks catatan disalin.");
     } catch {
       setStatus("Teks gagal disalin. Buka catatan untuk menyalinnya secara manual.");
     }
@@ -119,7 +118,6 @@ export default function TeamNotes({ active, demo, userName, sidebarButton }: {
       {!loading && !listError && !visible.length && <div className="team-notes-empty"><StickyNote size={27} aria-hidden="true" /><p>{query ? "Catatan tidak ditemukan." : "Belum ada catatan tim."}</p></div>}
       {!loading && !listError && visible.length > 0 && <div className="team-notes-grid">
         {visible.map((note) => <article className="team-note-card" key={note.id}>
-          <span className="team-note-kind">{noteKindLabel[note.kind]}</span>
           <h2>{note.title}</h2>
           {note.body && <p className="team-note-preview">{note.body}</p>}
           {note.fileName && (note.file
@@ -127,7 +125,7 @@ export default function TeamNotes({ active, demo, userName, sidebarButton }: {
             : <a className="team-note-file" href={`/api/team-notes/${note.id}`} download><Download size={16} aria-hidden="true" /><span>{note.fileName}</span></a>)}
           <footer className="team-note-actions">
             <button type="button" onClick={() => openEditor(note)} aria-label={`Buka catatan ${note.title}`}>Buka</button>
-            {note.kind === "template" && <button type="button" onClick={() => void copyTemplate(note)} aria-label={`Salin template ${note.title}`}><Copy size={15} aria-hidden="true" /> Salin</button>}
+            {note.body && <button type="button" onClick={() => void copyText(note)} aria-label={`Salin teks ${note.title}`}><Copy size={15} aria-hidden="true" /> Salin</button>}
           </footer>
         </article>)}
       </div>}
@@ -147,7 +145,6 @@ function NoteEditor({ note, save, remove, close, reload }: {
   close: () => void;
   reload?: () => Promise<void>;
 }) {
-  const [kind, setKind] = useState<NoteKind>(note?.kind ?? "template");
   const [removeFile, setRemoveFile] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -168,7 +165,7 @@ function NoteEditor({ note, save, remove, close, reload }: {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     if (!String(form.get("title")).trim()) { setError("Isi judul catatan."); return; }
-    if (kind === "template" && !String(form.get("body")).trim()) { setError("Isi teks template chat."); return; }
+    if (!String(form.get("body")).trim()) { setError("Isi teks catatan."); return; }
     if ((fileInput.current?.files?.[0]?.size ?? 0) > MAX_NOTE_FILE_BYTES) { setError("Ukuran lampiran maksimal 3 MB."); return; }
     form.set("removeFile", String(removeFile));
     void run(() => save(form, note));
@@ -177,14 +174,11 @@ function NoteEditor({ note, save, remove, close, reload }: {
   return <form onSubmit={submit}>
     <h2 id="team-note-editor-title">{note ? "Edit catatan" : "Buat catatan"}</h2>
     <fieldset disabled={busy}>
-      <label>Jenis<select name="kind" value={kind} onChange={(event) => setKind(event.target.value as NoteKind)}>
-        <option value="template">Template chat</option><option value="note">Catatan / dokumen</option>
-      </select></label>
       <label>Judul<input name="title" defaultValue={note?.title} maxLength={MAX_NOTE_TITLE} required /></label>
-      <label>{kind === "template" ? "Teks template" : "Isi catatan"}<textarea name="body" defaultValue={note?.body} maxLength={MAX_NOTE_BODY} required={kind === "template"} rows={6} /></label>
+      <label>Teks<textarea name="body" defaultValue={note?.body} maxLength={MAX_NOTE_BODY} required rows={6} /></label>
       {note?.fileName && !removeFile && <div className="team-note-current-file"><FileText size={17} aria-hidden="true" /><span>{note.fileName}</span><button type="button" onClick={() => setRemoveFile(true)}>Lepas</button></div>}
       {removeFile && <button type="button" className="undo-file" onClick={() => setRemoveFile(false)}>Pertahankan lampiran lama</button>}
-      <label>{note?.fileName && !removeFile ? "Ganti lampiran" : "Lampiran"} <span className="team-note-file-hint">Maksimal 3 MB</span><input name="file" type="file" ref={fileInput} /></label>
+      <label>{note?.fileName && !removeFile ? "Ganti lampiran" : "Lampiran (opsional)"} <span className="team-note-file-hint">Maksimal 3 MB</span><input name="file" type="file" ref={fileInput} /></label>
     </fieldset>
     {error && <p className="team-note-error" role="alert">{error}</p>}
     {note && confirmDelete && <div className="team-note-confirm"><p>Hapus catatan ini untuk seluruh tim?</p><button type="button" disabled={busy} onClick={() => void run(() => remove(note))}>Ya, hapus</button><button type="button" disabled={busy} onClick={() => setConfirmDelete(false)}>Kembali</button></div>}

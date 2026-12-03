@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS sessions (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions(user_id);
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_seen_at timestamptz;
+ALTER TABLE sessions ALTER COLUMN last_seen_at SET DEFAULT now();
+CREATE INDEX IF NOT EXISTS sessions_last_seen_idx ON sessions(last_seen_at);
 
 CREATE TABLE IF NOT EXISTS contacts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -65,6 +68,7 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS messages_conversation_idx ON messages(conversation_id, created_at);
+CREATE INDEX IF NOT EXISTS messages_created_at_idx ON messages(created_at);
 
 CREATE TABLE IF NOT EXISTS team_notes (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -80,3 +84,4 @@ CREATE TABLE IF NOT EXISTS team_notes (
   CHECK (octet_length(file_data) <= 3145728)
 );
 CREATE INDEX IF NOT EXISTS team_notes_updated_idx ON team_notes(updated_at DESC, id);
+ALTER TABLE team_notes ALTER COLUMN kind SET DEFAULT 'note';

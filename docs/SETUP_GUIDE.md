@@ -344,6 +344,7 @@ Gunakan akun/browser terpisah agar sesinya tidak saling menggantikan.
 | Status | Ubah menjadi Pending, lalu Selesai | Status berubah dan chat tersedia pada filter sidebar yang sesuai |
 | Balasan cepat | Pilih Salam/Portofolio/Penawaran, periksa isi, lalu kirim | Teks yang dipilih diterima pelanggan |
 | Catatan Tim | A membuat template dan mengunggah dokumen. B membuka Catatan Tim | B dapat menyalin isi template dan mengunduh lampiran yang sama |
+| Dashboard | Buka workspace dengan dua akun CS, lalu logout dari salah satunya. Periksa trafik setelah pesan masuk dan balasan terkirim | Jumlah dan nama CS diperbarui, serta pesan terhitung dalam hari dan channel yang tepat |
 | Event berulang | Jika Meta menyediakan redelivery, kirim ulang event pesan yang sama | Tidak ada pesan ganda untuk ID eksternal yang sama |
 | Lintas kanal | Uji IG dan WA bergantian setelah konfigurasi terakhir | Kedua kanal menerima dan membalas pesan |
 | Logout | Logout lalu coba buka inbox lagi | Pengguna diminta login |

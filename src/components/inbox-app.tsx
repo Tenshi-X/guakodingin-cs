@@ -2,16 +2,18 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Archive, ArrowLeft, ArrowRight, Check, CheckCheck, CircleHelp,
-  Clock3, Instagram, LogOut, Menu, MessageCircle, MessageCircleMore,
+  Archive, ArrowLeft, ArrowRight, Check, CheckCheck,
+  Clock3, Instagram, LayoutDashboard, LogOut, Menu, MessageCircle, MessageCircleMore,
   PanelRightClose, PanelRightOpen, Search, Send, ShieldCheck,
   Sparkles, StickyNote, UserRound, X,
 } from "lucide-react";
 import { REPLY_RELEASE_SECONDS, type Agent, type Conversation, type ConversationStatus, type InboxMessage } from "@/lib/types";
 import { demoAgents, demoConversations, demoMessages } from "@/lib/demo";
 import TeamNotes from "./team-notes";
+import WorkspaceDashboard from "./workspace-dashboard";
 
 type Filter = "all" | "mine" | ConversationStatus | Conversation["platform"];
+type View = "inbox" | "notes" | "dashboard";
 type Props = { currentUser: Agent; demo: boolean; loginAvailable?: boolean };
 const inboxFilters = [
   { key: "all", label: "Semua percakapan", icon: MessageCircle },
@@ -50,7 +52,7 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
   const [selectedId, setSelectedId] = useState<string | null>(demo ? "demo-1" : null);
   const [messages, setMessages] = useState<InboxMessage[]>(demo ? demoMessages["demo-1"] : []);
   const [filter, setFilter] = useState<Filter>("all");
-  const [view, setView] = useState<"inbox" | "notes">("inbox");
+  const [view, setView] = useState<View>("inbox");
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState("");
   const [notesDraft, setNotesDraft] = useState("");
@@ -107,9 +109,11 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
 
   useEffect(() => {
     if (demo) return;
-    void refreshInbox();
-    const timer = window.setInterval(() => void refreshInbox(), 5000);
-    return () => window.clearInterval(timer);
+    const refreshVisible = () => { if (!document.hidden) void refreshInbox(); };
+    refreshVisible();
+    const timer = window.setInterval(refreshVisible, 5000);
+    document.addEventListener("visibilitychange", refreshVisible);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", refreshVisible); };
   }, [demo, refreshInbox]);
 
   useEffect(() => {
@@ -233,20 +237,20 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
     closeSidebar("inbox");
   }
 
-  function sidebarButton(target: "inbox" | "notes") {
+  function navigateWorkspace(next: "notes" | "dashboard") {
+    setView(next); setMobileThread(false); setMobileDetailsOpen(false); closeSidebar(next);
+  }
+
+  function sidebarButton(target: View) {
     return <button type="button" id={`${target}-sidebar-toggle`} className="sidebar-toggle icon-button" aria-label="Buka sidebar"
       aria-controls="workspace-sidebar" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(true)}><Menu size={22} aria-hidden="true" /></button>;
   }
 
   return <div className={`app-shell ${mobileThread ? "mobile-thread" : ""} ${sidebarOpen ? "sidebar-open" : ""}`}>
-    <aside className="rail">
-      <div className="rail-brand"><MessageCircleMore size={23} strokeWidth={2.2} /></div>
-      <div className="rail-bottom"><button className="rail-button" aria-label="Bantuan" title="Bantuan" onClick={() => notify("Lihat README untuk panduan konfigurasi.")}><CircleHelp size={20} /></button><span className="rail-avatar" title={currentUser.name}>{initials(currentUser.name)}</span></div>
-    </aside>
-
     <aside className="navigation" id="workspace-sidebar" onKeyDown={(event) => { if (event.key === "Escape") closeSidebar(); }}>
       <div className="nav-brand"><div className="brand-logo"><MessageCircleMore size={20} /></div><div><strong>Guakodingin</strong><span>TEAM INBOX</span></div><button type="button" className="sidebar-toggle sidebar-close icon-button" aria-label="Tutup sidebar" ref={sidebarClose} onClick={() => closeSidebar()}><X size={22} aria-hidden="true" /></button></div>
-      <div className="nav-section-title">INBOX</div>
+      <nav className="nav-filters" aria-label="Ringkasan workspace"><button type="button" aria-current={view === "dashboard" || undefined} className={view === "dashboard" ? "selected" : ""} onClick={() => navigateWorkspace("dashboard")}><LayoutDashboard size={17} aria-hidden="true" />Dashboard</button></nav>
+      <div className="nav-section-title channel-title">INBOX</div>
       <nav className="nav-filters" aria-label="Filter inbox">
         {inboxFilters.map(({ key, label, icon: Icon }) => <button type="button" key={key} aria-current={view === "inbox" && filter === key || undefined} className={view === "inbox" && filter === key ? "selected" : ""} onClick={() => navigateInbox(key)}>
           <Icon size={17} aria-hidden="true" />{label}<span aria-hidden="true">{count(key)}</span>
@@ -259,13 +263,14 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
         </button>)}
       </nav>
       <div className="nav-section-title channel-title">TIM</div>
-      <nav className="nav-filters" aria-label="Ruang tim"><button type="button" aria-current={view === "notes" || undefined} className={view === "notes" ? "selected" : ""} onClick={() => { setView("notes"); setMobileThread(false); setMobileDetailsOpen(false); closeSidebar("notes"); }}><StickyNote size={17} aria-hidden="true" />Catatan Tim</button></nav>
+      <nav className="nav-filters" aria-label="Ruang tim"><button type="button" aria-current={view === "notes" || undefined} className="nav-team-notes" onClick={() => navigateWorkspace("notes")}><StickyNote size={19} aria-hidden="true" />Catatan Tim</button></nav>
       <div className="nav-spacer" />
       {demo && <div className="demo-side"><Sparkles size={16} /><div><strong>Mode demo</strong><p>Coba alur inbox tanpa mengirim pesan asli.</p></div></div>}
       <div className="nav-user"><div className="user-avatar">{initials(currentUser.name)}</div><div><strong>{currentUser.name}</strong><span>{currentUser.role === "owner" ? "Pemilik workspace" : "Anggota tim"}</span></div><button aria-label="Keluar" title="Keluar" onClick={logout}><LogOut size={18} /></button></div>
     </aside>
 
     <TeamNotes active={view === "notes"} demo={demo} userName={currentUser.name} sidebarButton={sidebarButton("notes")} />
+    {view === "dashboard" && <WorkspaceDashboard demo={demo} user={currentUser} sidebarButton={sidebarButton("dashboard")} />}
     {view === "inbox" && <>
     <section className="list-panel">
       <header className="list-header">{sidebarButton("inbox")}<h1>{filterTitle} <span>{filtered.length}</span></h1></header>
