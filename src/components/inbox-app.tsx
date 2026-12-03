@@ -2,16 +2,26 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Archive, ArrowLeft, ArrowRight, Check, CheckCheck, ChevronDown, CircleHelp,
-  Clock3, Instagram, LogOut, MessageCircle, MessageCircleMore, MoreHorizontal,
-  PanelRightClose, PanelRightOpen, Search, Send, ShieldCheck, SlidersHorizontal,
-  Sparkles, UserRound, Users, X,
+  Archive, ArrowLeft, ArrowRight, Check, CheckCheck, CircleHelp,
+  Clock3, Instagram, LogOut, Menu, MessageCircle, MessageCircleMore,
+  PanelRightClose, PanelRightOpen, Search, Send, ShieldCheck,
+  Sparkles, StickyNote, UserRound, X,
 } from "lucide-react";
 import { REPLY_RELEASE_SECONDS, type Agent, type Conversation, type ConversationStatus, type InboxMessage } from "@/lib/types";
 import { demoAgents, demoConversations, demoMessages } from "@/lib/demo";
+import TeamNotes from "./team-notes";
 
-type Filter = "all" | "unread" | "mine" | "whatsapp" | "instagram";
+type Filter = "all" | "mine" | ConversationStatus | Conversation["platform"];
 type Props = { currentUser: Agent; demo: boolean; loginAvailable?: boolean };
+const inboxFilters = [
+  { key: "all", label: "Semua percakapan", icon: MessageCircle },
+  { key: "open", label: "Aktif", icon: MessageCircleMore },
+  { key: "pending", label: "Pending", icon: Clock3 },
+  { key: "closed", label: "Selesai", icon: Archive },
+  { key: "mine", label: "Ditugaskan ke saya", icon: UserRound },
+] as const;
+const channels = [{ key: "whatsapp", label: "WhatsApp", dot: "wa" }, { key: "instagram", label: "Instagram", dot: "ig" }] as const;
+const filterLabels = [...inboxFilters, ...channels];
 const quickReplies = [
   { label: "Salam", body: "Halo Kak! Terima kasih sudah menghubungi kami. Ada yang bisa kami bantu?" },
   { label: "Portofolio", body: "Tentu, Kak. Kami bisa kirimkan contoh proyek yang relevan dengan kebutuhan Kakak. Boleh cerita bisnisnya bergerak di bidang apa?" },
@@ -27,7 +37,12 @@ function timeLabel(value: string) {
   return date.toLocaleDateString("id-ID", { day: "numeric", month: "short" });
 }
 function dateLabel(value: string) { return new Date(value).toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric" }); }
-function statusLabel(status: ConversationStatus) { return status === "open" ? "Aktif" : status === "pending" ? "Menunggu" : "Selesai"; }
+function statusLabel(status: ConversationStatus) { return status === "open" ? "Aktif" : status === "pending" ? "Pending" : "Selesai"; }
+function matchesFilter(item: Conversation, filter: Filter, userId: string) {
+  if (filter === "all") return true;
+  if (filter === "mine") return item.assignedTo === userId;
+  return filter === item.status || filter === item.platform;
+}
 
 export default function InboxApp({ currentUser, demo, loginAvailable = true }: Props) {
   const [conversations, setConversations] = useState<Conversation[]>(demo ? demoConversations : []);
@@ -35,14 +50,14 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
   const [selectedId, setSelectedId] = useState<string | null>(demo ? "demo-1" : null);
   const [messages, setMessages] = useState<InboxMessage[]>(demo ? demoMessages["demo-1"] : []);
   const [filter, setFilter] = useState<Filter>("all");
-  const [statusFilter, setStatusFilter] = useState<"active" | "closed">("active");
+  const [view, setView] = useState<"inbox" | "notes">("inbox");
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState("");
   const [notesDraft, setNotesDraft] = useState("");
   const [notesEditing, setNotesEditing] = useState(false);
   const [showDetails, setShowDetails] = useState(true);
   const [mobileDetailsOpen, setMobileDetailsOpen] = useState(false);
-  const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [mobileThread, setMobileThread] = useState(false);
   const [pendingAction, setPendingAction] = useState<"update" | "send" | null>(null);
   const [loading, setLoading] = useState(!demo);
@@ -51,15 +66,17 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
   const [quickOpen, setQuickOpen] = useState(false);
   const messageScrollRef = useRef<HTMLDivElement>(null);
   const inboxRequest = useRef(0);
+  const sidebarClose = useRef<HTMLButtonElement>(null);
+  const activeThreadRequest = useRef(0);
+  const activeThreadId = useRef<string | null>(null);
 
   const selected = conversations.find((item) => item.id === selectedId) || null;
   const busy = pendingAction !== null;
   const ownedByOther = !!selected?.assignedTo && selected.assignedTo !== currentUser.id;
   const waExpired = selected?.platform === "whatsapp" && (!selected.lastInboundAt || Date.now() - new Date(selected.lastInboundAt).getTime() >= 24 * 60 * 60 * 1000);
   const canReply = selected?.assignedTo === currentUser.id && !waExpired && !busy;
-  const unreadTotal = conversations.reduce((count, item) => count + item.unreadCount, 0);
-  const activeTotal = conversations.filter((item) => item.status !== "closed").length;
-  const mineTotal = conversations.filter((item) => item.assignedTo === currentUser.id && item.status !== "closed").length;
+  const filterTitle = filterLabels.find((item) => item.key === filter)?.label ?? "Inbox";
+  const count = (key: Filter) => conversations.filter((item) => matchesFilter(item, key, currentUser.id)).length;
 
   const notify = (message: string) => { setToast(message); window.setTimeout(() => setToast(""), 3600); };
 
@@ -73,18 +90,18 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
       const data = await response.json() as { conversations: Conversation[]; agents: Agent[] };
       if (requestId !== inboxRequest.current) return;
       setConversations(data.conversations); setAgents(data.agents); setError("");
-      setSelectedId((current) => current || data.conversations[0]?.id || null);
     } catch (err) { if (requestId === inboxRequest.current) setError(err instanceof Error ? err.message : "Gagal memuat inbox"); }
     finally { if (requestId === inboxRequest.current) setLoading(false); }
   }, [demo]);
 
   const refreshThread = useCallback(async (id: string) => {
-    if (demo) return;
+    if (demo || activeThreadId.current !== id) return;
+    const requestId = ++activeThreadRequest.current;
     try {
       const response = await fetch(`/api/conversations/${id}`, { cache: "no-store" });
       if (!response.ok) return;
       const data = await response.json() as { messages: InboxMessage[] };
-      setMessages(data.messages);
+      if (requestId === activeThreadRequest.current) setMessages(data.messages);
     } catch { /* The next poll will retry. */ }
   }, [demo]);
 
@@ -110,16 +127,20 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
   }, [conversations, demo, refreshInbox]);
 
   useEffect(() => {
-    if (!selectedId || demo) return;
+    if (!selectedId || demo || view !== "inbox") return;
     void refreshThread(selectedId);
     const timer = window.setInterval(() => void refreshThread(selectedId), 5000);
     return () => window.clearInterval(timer);
-  }, [selectedId, demo, refreshThread]);
+  }, [selectedId, demo, refreshThread, view]);
+
+  useEffect(() => { if (sidebarOpen) sidebarClose.current?.focus(); }, [sidebarOpen]);
 
   useEffect(() => { setNotesDraft(selected?.notes || ""); setNotesEditing(false); }, [selectedId, selected?.notes]);
   useEffect(() => { messageScrollRef.current?.scrollTo({ top: messageScrollRef.current.scrollHeight }); }, [selectedId, messages]);
 
   async function selectThread(id: string) {
+    activeThreadId.current = id;
+    if (id !== selectedId) { activeThreadRequest.current++; setMessages([]); }
     setSelectedId(id); setMobileThread(true); setMobileDetailsOpen(false); setQuickOpen(false); setDraft("");
     if (demo) {
       setMessages(demoMessages[id] || []);
@@ -189,52 +210,70 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
   }
 
   const filtered = useMemo(() => conversations.filter((item) => {
-    if (statusFilter === "active" && item.status === "closed") return false;
-    if (statusFilter === "closed" && item.status !== "closed") return false;
-    if (filter === "unread" && item.unreadCount === 0) return false;
-    if (filter === "mine" && item.assignedTo !== currentUser.id) return false;
-    if ((filter === "whatsapp" || filter === "instagram") && item.platform !== filter) return false;
+    if (!matchesFilter(item, filter, currentUser.id)) return false;
     const haystack = `${item.contactName} ${item.phone || ""} ${item.username || ""} ${item.lastMessagePreview}`.toLowerCase();
     return haystack.includes(search.toLowerCase());
-  }), [conversations, filter, statusFilter, search, currentUser.id]);
+  }), [conversations, filter, search, currentUser.id]);
 
-  return <div className={`app-shell ${mobileThread ? "mobile-thread" : ""}`}>
+  function closeSidebar(nextView = view) {
+    if (!sidebarOpen) return;
+    setSidebarOpen(false);
+    requestAnimationFrame(() => document.getElementById(`${nextView}-sidebar-toggle`)?.focus());
+  }
+
+  function navigateInbox(next: Filter) {
+    if (selected && !matchesFilter(selected, next, currentUser.id)) {
+      activeThreadId.current = null;
+      activeThreadRequest.current++;
+      setSelectedId(null);
+      setMessages([]);
+      setDraft("");
+    }
+    setView("inbox"); setFilter(next); setSearch(""); setMobileThread(false); setMobileDetailsOpen(false);
+    closeSidebar("inbox");
+  }
+
+  function sidebarButton(target: "inbox" | "notes") {
+    return <button type="button" id={`${target}-sidebar-toggle`} className="sidebar-toggle icon-button" aria-label="Buka sidebar"
+      aria-controls="workspace-sidebar" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(true)}><Menu size={22} aria-hidden="true" /></button>;
+  }
+
+  return <div className={`app-shell ${mobileThread ? "mobile-thread" : ""} ${sidebarOpen ? "sidebar-open" : ""}`}>
     <aside className="rail">
       <div className="rail-brand"><MessageCircleMore size={23} strokeWidth={2.2} /></div>
-      <div className="rail-nav"><button className="rail-button active" aria-label="Inbox" title="Inbox"><MessageCircle size={21} /></button><button className="rail-button" aria-label="Tim" title="Tim"><Users size={21} /></button></div>
-      <div className="rail-bottom"><button className="rail-button" aria-label="Bantuan" title="Bantuan" onClick={() => notify("Lihat README untuk panduan konfigurasi.")}><CircleHelp size={20} /></button><button className="rail-avatar" title={currentUser.name}>{initials(currentUser.name)}</button></div>
+      <div className="rail-bottom"><button className="rail-button" aria-label="Bantuan" title="Bantuan" onClick={() => notify("Lihat README untuk panduan konfigurasi.")}><CircleHelp size={20} /></button><span className="rail-avatar" title={currentUser.name}>{initials(currentUser.name)}</span></div>
     </aside>
 
-    <aside className="navigation">
-      <div className="nav-brand"><div className="brand-logo"><MessageCircleMore size={20} /></div><div><strong>Guakodingin</strong><span>TEAM INBOX</span></div></div>
-      <div className="workspace-label">WORKSPACE <ChevronDown size={14} /></div>
-      <div className="workspace-card"><div className="workspace-icon">G</div><div><strong>Tim Guakodingin</strong><span>4 anggota aktif</span></div><MoreHorizontal size={17} /></div>
+    <aside className="navigation" id="workspace-sidebar" onKeyDown={(event) => { if (event.key === "Escape") closeSidebar(); }}>
+      <div className="nav-brand"><div className="brand-logo"><MessageCircleMore size={20} /></div><div><strong>Guakodingin</strong><span>TEAM INBOX</span></div><button type="button" className="sidebar-toggle sidebar-close icon-button" aria-label="Tutup sidebar" ref={sidebarClose} onClick={() => closeSidebar()}><X size={22} aria-hidden="true" /></button></div>
       <div className="nav-section-title">INBOX</div>
       <nav className="nav-filters" aria-label="Filter inbox">
-        <button className={filter === "all" ? "selected" : ""} onClick={() => setFilter("all")}><MessageCircle size={18} />Semua percakapan <span>{activeTotal}</span></button>
-        <button className={filter === "unread" ? "selected" : ""} onClick={() => setFilter("unread")}><span className="unread-icon" />Belum dibaca <span>{unreadTotal}</span></button>
-        <button className={filter === "mine" ? "selected" : ""} onClick={() => setFilter("mine")}><UserRound size={18} />Ditugaskan ke saya <span>{mineTotal}</span></button>
+        {inboxFilters.map(({ key, label, icon: Icon }) => <button type="button" key={key} aria-current={view === "inbox" && filter === key || undefined} className={view === "inbox" && filter === key ? "selected" : ""} onClick={() => navigateInbox(key)}>
+          <Icon size={17} aria-hidden="true" />{label}<span aria-hidden="true">{count(key)}</span>
+        </button>)}
       </nav>
       <div className="nav-section-title channel-title">CHANNEL</div>
       <nav className="nav-filters" aria-label="Filter channel">
-        <button className={filter === "whatsapp" ? "selected" : ""} onClick={() => setFilter("whatsapp")}><span className="channel-dot wa" />WhatsApp <span>{conversations.filter((item) => item.platform === "whatsapp" && item.status !== "closed").length}</span></button>
-        <button className={filter === "instagram" ? "selected" : ""} onClick={() => setFilter("instagram")}><span className="channel-dot ig" />Instagram <span>{conversations.filter((item) => item.platform === "instagram" && item.status !== "closed").length}</span></button>
+        {channels.map(({ key, label, dot }) => <button type="button" key={key} aria-current={view === "inbox" && filter === key || undefined} className={view === "inbox" && filter === key ? "selected" : ""} onClick={() => navigateInbox(key)}>
+          <span className={`channel-dot ${dot}`} aria-hidden="true" />{label}<span aria-hidden="true">{count(key)}</span>
+        </button>)}
       </nav>
+      <div className="nav-section-title channel-title">TIM</div>
+      <nav className="nav-filters" aria-label="Ruang tim"><button type="button" aria-current={view === "notes" || undefined} className={view === "notes" ? "selected" : ""} onClick={() => { setView("notes"); setMobileThread(false); setMobileDetailsOpen(false); closeSidebar("notes"); }}><StickyNote size={17} aria-hidden="true" />Catatan Tim</button></nav>
       <div className="nav-spacer" />
       {demo && <div className="demo-side"><Sparkles size={16} /><div><strong>Mode demo</strong><p>Coba alur inbox tanpa mengirim pesan asli.</p></div></div>}
       <div className="nav-user"><div className="user-avatar">{initials(currentUser.name)}</div><div><strong>{currentUser.name}</strong><span>{currentUser.role === "owner" ? "Pemilik workspace" : "Anggota tim"}</span></div><button aria-label="Keluar" title="Keluar" onClick={logout}><LogOut size={18} /></button></div>
     </aside>
 
+    <TeamNotes active={view === "notes"} demo={demo} userName={currentUser.name} sidebarButton={sidebarButton("notes")} />
+    {view === "inbox" && <>
     <section className="list-panel">
-      <div className="list-header"><div><p className="section-kicker">PUSAT PERCAKAPAN</p><h1>Inbox <span>{activeTotal}</span></h1></div><button className="icon-button list-options" aria-label="Pengaturan filter" aria-expanded={filterMenuOpen} onClick={() => setFilterMenuOpen(!filterMenuOpen)}><SlidersHorizontal size={19} /></button>
-        {filterMenuOpen && <div className="filter-menu">{([ ["all", "Semua percakapan"], ["unread", "Belum dibaca"], ["mine", "Ditugaskan ke saya"], ["whatsapp", "WhatsApp"], ["instagram", "Instagram"] ] as const).map(([key, label]) => <button key={key} onClick={() => { setFilter(key); setFilterMenuOpen(false); }}>{label}{filter === key && <Check size={14} />}</button>)}<button className="mobile-logout" onClick={logout}>Keluar <LogOut size={14} /></button></div>}
-      </div>
+      <header className="list-header">{sidebarButton("inbox")}<h1>{filterTitle} <span>{filtered.length}</span></h1></header>
       <div className="search-box"><Search size={18} /><input aria-label="Cari percakapan" placeholder="Cari nama atau pesan..." value={search} onChange={(event) => setSearch(event.target.value)} />{search && <button aria-label="Hapus pencarian" onClick={() => setSearch("")}><X size={15} /></button>}</div>
-      <div className="list-tabs"><button className={statusFilter === "active" ? "on" : ""} onClick={() => setStatusFilter("active")}>Aktif</button><button className={statusFilter === "closed" ? "on" : ""} onClick={() => setStatusFilter("closed")}>Selesai</button></div>
       <div className="conversation-list">
         {loading && <div className="empty-list">Memuat percakapan...</div>}
         {!loading && error && <div className="empty-list error-list">{error}<button onClick={() => void refreshInbox()}>Coba lagi</button></div>}
-        {!loading && !error && filtered.length === 0 && <div className="empty-list"><MessageCircleMore size={30} /><strong>Belum ada percakapan</strong><span>{search ? "Coba kata kunci lain." : "Pesan baru akan muncul di sini."}</span></div>}
+        {!loading && !error && filtered.length === 0 && <div className="empty-list"><MessageCircleMore size={30} /><strong>Belum ada percakapan</strong>{search && <span>Coba kata kunci lain.</span>}</div>}
         {filtered.map((item) => <button key={item.id} className={`conversation-row ${selectedId === item.id ? "active" : ""}`} onClick={() => void selectThread(item.id)}>
           <div className={`contact-avatar avatar-${item.platform}`}>{initials(item.contactName)}<span className={`avatar-channel ${item.platform}`}>{item.platform === "whatsapp" ? <MessageCircle size={10} fill="currentColor" /> : <Instagram size={10} />}</span></div>
           <div className="conversation-main"><div className="conversation-top"><strong>{contactLabel(item)}</strong><time>{timeLabel(item.lastMessageAt)}</time></div><p>{item.lastMessagePreview}</p><div className="conversation-tags"><span className={`tiny-channel ${item.platform}`}>{item.platform === "whatsapp" ? "WhatsApp" : "Instagram"}</span><span className={`conversation-status ${item.status}`}>{statusLabel(item.status)}</span>{item.assignedName && <span className="assigned-tag">· {item.assignedName}</span>}</div></div>
@@ -270,6 +309,7 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
       <div className="detail-divider" /><div className="detail-section"><div className="notes-heading"><h3>CATATAN PELANGGAN</h3>{!notesEditing && <button onClick={() => setNotesEditing(true)} disabled={ownedByOther && currentUser.role !== "owner"}>Edit</button>}</div>{notesEditing ? <><textarea aria-label="Catatan pelanggan" value={notesDraft} maxLength={5000} onChange={(event) => setNotesDraft(event.target.value)} rows={6} /><div className="note-actions"><button onClick={() => setNotesEditing(false)}>Batal</button><button onClick={() => void changeConversation("notes", notesDraft)} disabled={busy}>Simpan</button></div></> : <div className="notes-content">{selected.notes || "Belum ada catatan. Tambahkan konteks penting untuk tim."}</div>}</div>
       <div className="detail-divider" /><div className="detail-section detail-meta"><h3>INFORMASI</h3><div><span>Pesan terakhir</span><strong>{timeLabel(selected.lastMessageAt)}</strong></div><div><span>Channel</span><strong>{selected.platform === "whatsapp" ? "WhatsApp" : "Instagram"}</strong></div></div>
     </div></aside>}
+    </>}
     {demo && <div className="demo-banner"><Sparkles size={15} /><span>Mode demo · Perubahan hanya tampil di browser ini</span>{loginAvailable && <a href="/login">Masuk <ArrowRight size={14} /></a>}</div>}
     {toast && <div className="toast" role="status"><Check size={16} />{toast}<button aria-label="Tutup" onClick={() => setToast("")}><X size={14} /></button></div>}
   </div>;

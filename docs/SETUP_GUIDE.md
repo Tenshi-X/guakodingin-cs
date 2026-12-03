@@ -336,13 +336,14 @@ Gunakan akun/browser terpisah agar sesinya tidak saling menggantikan.
 | Pesan masuk | Kirim teks dari akun pelanggan uji di masing-masing kanal | Chat menjadi Aktif. Kanal, isi, dan waktu pesan tetap tampil setelah reload |
 | Ambil chat | Agent A mencoba membalas sebelum dan setelah klik **Ambil percakapan** | Balasan baru tersedia setelah chat masuk ke **Ditugaskan ke saya** milik A |
 | Cegah balas ganda | Agent B mencoba membalas chat milik A | Pengiriman ditolak dan tidak ada balasan B yang sampai ke pelanggan |
-| Lepas penugasan otomatis | A kirim balasan dan tunggu 10 detik | Chat menjadi Menunggu, keluar dari bucket A, dan dapat diambil B |
+| Lepas penugasan otomatis | A kirim balasan dan tunggu 10 detik | Chat menjadi Pending, keluar dari bucket A, dan dapat diambil B |
 | Pesan baru saat jeda | Pelanggan mengirim pesan lagi sebelum jeda berakhir | Chat tetap Aktif dan masih ditangani A |
 | Pindah penanggung jawab | A menyerahkan ke B, atau owner melakukan penugasan | B dapat membalas; A tidak dapat membalas selama chat milik B |
 | Owner membalas | Owner ingin membalas percakapan milik agent | Owner dapat melepas penugasan, lalu menekan **Ambil percakapan** |
 | Catatan | Penanggung jawab/owner menyimpan catatan lalu reload | Catatan tetap tersimpan |
-| Status | Ubah menjadi Menunggu, lalu Selesai | Status berubah dan chat tersedia pada filter yang sesuai |
+| Status | Ubah menjadi Pending, lalu Selesai | Status berubah dan chat tersedia pada filter sidebar yang sesuai |
 | Balasan cepat | Pilih Salam/Portofolio/Penawaran, periksa isi, lalu kirim | Teks yang dipilih diterima pelanggan |
+| Catatan Tim | A membuat template dan mengunggah dokumen. B membuka Catatan Tim | B dapat menyalin isi template dan mengunduh lampiran yang sama |
 | Event berulang | Jika Meta menyediakan redelivery, kirim ulang event pesan yang sama | Tidak ada pesan ganda untuk ID eksternal yang sama |
 | Lintas kanal | Uji IG dan WA bergantian setelah konfigurasi terakhir | Kedua kanal menerima dan membalas pesan |
 | Logout | Logout lalu coba buka inbox lagi | Pengguna diminta login |

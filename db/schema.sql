@@ -65,3 +65,18 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS messages_conversation_idx ON messages(conversation_id, created_at);
+
+CREATE TABLE IF NOT EXISTS team_notes (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  kind text NOT NULL CHECK (kind IN ('template', 'note')),
+  title text NOT NULL CHECK (char_length(title) BETWEEN 1 AND 120),
+  body text NOT NULL DEFAULT '' CHECK (char_length(body) <= 12000),
+  file_name text,
+  file_data bytea,
+  revision integer NOT NULL DEFAULT 1,
+  updated_by uuid REFERENCES app_users(id) ON DELETE SET NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CHECK ((file_name IS NULL) = (file_data IS NULL)),
+  CHECK (octet_length(file_data) <= 3145728)
+);
+CREATE INDEX IF NOT EXISTS team_notes_updated_idx ON team_notes(updated_at DESC, id);
