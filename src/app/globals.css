@@ -162,3 +162,24 @@
   .dashboard-panel{padding:13px}
   .dashboard-chart{--chart-column:44px}
 }
+
+.composer-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.composer-actions button{min-height:36px;padding:4px 6px;color:#25704c}
+.composer-actions button:not(:disabled):hover{background:#e8f4ec;border-radius:5px}
+.composer-actions button:focus-visible,.chat-file:focus-visible,.chat-draft-file button:focus-visible{outline:2px solid #21744f;outline-offset:2px}
+.chat-files{display:grid;gap:8px}
+.chat-files:has(+p){margin-bottom:7px}
+.chat-file{min-width:0;display:grid;gap:6px;color:#24523a;text-decoration:none;font-size:11.5px}
+.chat-file:hover span{text-decoration:underline}
+.chat-file img{display:block;max-width:100%;height:auto;max-height:220px;object-fit:contain;object-position:left;border-radius:6px}
+.chat-file span{display:flex;align-items:center;gap:6px;overflow-wrap:anywhere;min-height:26px}
+.chat-file svg,.chat-draft-file svg{flex:none}
+.chat-draft-file{display:flex;align-items:center;gap:7px;padding:4px 10px;color:#24523a;font-size:11px}
+.chat-draft-file span{min-width:0;overflow-wrap:anywhere}
+.chat-draft-file button{flex:none;margin-left:auto;min-width:36px;min-height:36px}
+.composer-bottom .separate-caption{display:block;color:#485e50;padding-right:6px}
+.composer-bottom button{flex:none}
+
+@media(max-width:960px){
+  .composer-actions button,.chat-draft-file button{min-height:44px}
+}

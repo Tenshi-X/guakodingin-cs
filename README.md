@@ -61,6 +61,8 @@ Meta memanggil URL itu dengan metode GET untuk verifikasi dan POST untuk event p
 
 ## Deploy Vercel
 
+Lampiran chat masuk dan keluar bisa diakses hingga 30 hari, dengan batas 4 MB per file. Jalankan migrasi sebelum deployment. Saat inbox aktif, aplikasi membersihkan file yang sudah kedaluwarsa. Isi `CRON_SECRET` dengan nilai acak di environment Production Vercel agar pembersihan juga berjalan saat inbox tidak aktif, setiap hari pada pukul 03.00 WIB. Pesan, caption, dan Catatan Tim tetap tersimpan.
+
 1. Hubungkan folder ini ke repo Git lalu push ke GitHub, kemudian impor repo tersebut ke Vercel sebagai proyek Next.js. Alternatifnya, deploy langsung dengan Vercel CLI.
 2. Jalankan `npm run db:migrate` terhadap database Neon produksi sebelum deploy. Pastikan `DATABASE_URL` di `.env.local` mengarah ke database target. Jalankan kembali migrasi ini bila pembaruan aplikasi menambahkan perubahan skema, termasuk untuk lampiran Catatan Tim hingga 10 MB.
 3. Isi seluruh variabel lingkungan di atas, lalu deploy.

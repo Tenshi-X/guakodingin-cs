@@ -1,5 +1,6 @@
 import { db } from "./db";
 import type { Agent, Conversation, InboxMessage } from "./types";
+import { expiresAfterMessage, expiredChatAttachments, type ChatFile } from "./chat-attachments";
 
 type Row = Record<string, unknown>;
 const iso = (value: unknown) => (value instanceof Date ? value : new Date(String(value))).toISOString();
@@ -34,7 +35,8 @@ export async function listInbox() {
   const sql = db();
   await releaseExpiredReplies();
   const [rows, users] = await Promise.all([
-    sql`SELECT c.*, t.platform, t.external_id, t.name AS contact_name, t.username, t.phone,
+    sql`WITH cleared AS (${expiredChatAttachments(sql)})
+      SELECT c.*, t.platform, t.external_id, t.name AS contact_name, t.username, t.phone,
       u.name AS assigned_name
       FROM conversations c JOIN contacts t ON t.id = c.contact_id
       LEFT JOIN app_users u ON u.id = c.assigned_to
@@ -55,11 +57,19 @@ export async function getConversation(id: string) {
 }
 
 export async function getMessages(conversationId: string): Promise<InboxMessage[]> {
-  const rows = await db()`SELECT recent.*, u.name AS sent_by_name FROM (
+  const rows = await db()`SELECT recent.*, u.name AS sent_by_name, files.attachments FROM (
       SELECT id, conversation_id, direction, kind, body, status, created_at, sent_by
       FROM messages WHERE conversation_id = ${conversationId}
       ORDER BY created_at DESC, id DESC LIMIT 500
     ) recent LEFT JOIN app_users u ON u.id = recent.sent_by
+    LEFT JOIN LATERAL (
+      SELECT jsonb_agg(jsonb_build_object(
+        'id', a.id, 'name', CASE WHEN a.expires_at > now() THEN coalesce(a.file_name, '') ELSE '' END,
+        'type', CASE WHEN a.expires_at > now() THEN coalesce(a.mime_type, '') ELSE '' END,
+        'state', CASE WHEN a.expires_at <= now() THEN 'expired'
+          WHEN a.file_data IS NULL THEN 'unavailable' ELSE 'available' END
+      ) ORDER BY a.position) AS attachments FROM chat_attachments a WHERE a.message_id = recent.id
+    ) files ON true
     ORDER BY recent.created_at ASC, recent.id ASC`;
   return rows.map((row) => ({
     id: String(row.id), conversationId: String(row.conversation_id),
@@ -68,6 +78,7 @@ export async function getMessages(conversationId: string): Promise<InboxMessage[
     status: row.status as InboxMessage["status"],
     sentByName: row.sent_by_name ? String(row.sent_by_name) : null,
     createdAt: iso(row.created_at),
+    attachments: (row.attachments ?? []) as InboxMessage["attachments"],
   }));
 }
 
@@ -81,9 +92,12 @@ export async function ingestMessage(input: {
   body: string;
   kind: "text" | "media" | "unsupported";
   timestamp: Date;
+  attachments?: (ChatFile | null)[];
 }) {
   const sql = db();
   const timestamp = input.timestamp.toISOString();
+  const expiresAt = expiresAfterMessage(input.timestamp);
+  const preview = input.body || (input.kind === "media" ? "Lampiran" : "");
   // A separate statement makes the new conversation visible to the message update in this transaction.
   await sql.transaction([
     sql`
@@ -119,8 +133,20 @@ export async function ingestMessage(input: {
       reply_release_at = NULL, last_inbound_message_id = inserted.id,
       last_inbound_at = GREATEST(c.last_inbound_at, ${timestamp}::timestamptz),
       last_message_at = GREATEST(c.last_message_at, ${timestamp}::timestamptz),
-      last_message_preview = CASE WHEN ${timestamp}::timestamptz >= c.last_message_at THEN ${input.body.slice(0, 160)} ELSE c.last_message_preview END,
+      last_message_preview = CASE WHEN ${timestamp}::timestamptz >= c.last_message_at THEN ${preview.slice(0, 160)} ELSE c.last_message_preview END,
       updated_at = now()
     FROM inserted WHERE c.id = inserted.conversation_id`,
+    ...(input.attachments ?? []).map((file, position) => sql`
+      INSERT INTO chat_attachments (message_id, position, file_name, mime_type, file_data, expires_at)
+      SELECT m.id, ${position}, ${file?.name ?? null}, ${file?.type ?? null},
+        CASE WHEN ${expiresAt}::timestamptz > now() THEN decode(${file?.data.toString("base64") ?? null}, 'base64') END,
+        ${expiresAt}::timestamptz
+      FROM messages m JOIN conversations c ON c.id = m.conversation_id JOIN contacts t ON t.id = c.contact_id
+      WHERE m.external_id = ${input.externalMessageId} AND m.direction = 'inbound'
+        AND t.platform = ${input.platform} AND t.external_id = ${input.externalContactId}
+      ON CONFLICT (message_id, position) DO UPDATE
+        SET file_data = excluded.file_data, file_name = excluded.file_name, mime_type = excluded.mime_type
+        WHERE chat_attachments.file_data IS NULL AND chat_attachments.expires_at > now()
+          AND excluded.file_data IS NOT NULL`),
   ]);
 }

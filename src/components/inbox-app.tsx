@@ -4,10 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive, ArrowLeft, ArrowRight, Check, CheckCheck,
   Clock3, Instagram, LayoutDashboard, LogOut, Menu, MessageCircle, MessageCircleMore,
-  PanelRightClose, PanelRightOpen, Search, Send, ShieldCheck,
+  Download, PanelRightClose, PanelRightOpen, Paperclip, Search, Send, ShieldCheck,
   Sparkles, StickyNote, UserRound, X,
 } from "lucide-react";
 import { REPLY_RELEASE_SECONDS, type Agent, type Conversation, type ConversationStatus, type InboxMessage } from "@/lib/types";
+import { chatAttachmentNotice, chatUploadAccept, chatUploadFormat, isPreviewImage, MAX_CHAT_FILE_BYTES } from "@/lib/chat-attachment-types";
 import { demoAgents, demoConversations, demoMessages } from "@/lib/demo";
 import TeamNotes from "./team-notes";
 import WorkspaceDashboard from "./workspace-dashboard";
@@ -44,6 +45,22 @@ function matchesFilter(item: Conversation, filter: Filter, userId: string) {
   return filter === item.status;
 }
 
+function MessageAttachments({ message, platform }: { message: InboxMessage; platform: Conversation["platform"] }) {
+  if (!message.attachments?.length) return null;
+  const available = message.attachments.filter((file) => file.state === "available");
+  return <div className="chat-files">
+    {available.map((file) => {
+      const url = `/api/chat-attachments/${file.id}`;
+      return <a key={file.id} className="chat-file" href={url} download>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        {isPreviewImage(file.type) && <img src={`${url}?preview=1`} alt="" loading="lazy" width={240} height={180} />}
+        <span><Download size={14} aria-hidden="true" />{file.name}</span>
+      </a>;
+    })}
+    {available.length !== message.attachments.length && <p className="chat-file-unavailable">{chatAttachmentNotice(platform)}</p>}
+  </div>;
+}
+
 export default function InboxApp({ currentUser, demo, loginAvailable = true }: Props) {
   const [conversations, setConversations] = useState<Conversation[]>(demo ? demoConversations : []);
   const [agents, setAgents] = useState<Agent[]>(demo ? demoAgents : []);
@@ -53,6 +70,7 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
   const [view, setView] = useState<View>("inbox");
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState("");
+  const [draftFile, setDraftFile] = useState<File | null>(null);
   const [notesDraft, setNotesDraft] = useState("");
   const [notesEditing, setNotesEditing] = useState(false);
   const [showDetails, setShowDetails] = useState(true);
@@ -70,6 +88,7 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
   const detailsTrigger = useRef<HTMLButtonElement>(null);
   const quickTrigger = useRef<HTMLButtonElement>(null);
   const quickMenu = useRef<HTMLDivElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const activeThreadRequest = useRef(0);
   const activeThreadId = useRef<string | null>(null);
 
@@ -78,6 +97,7 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
   const ownedByOther = !!selected?.assignedTo && selected.assignedTo !== currentUser.id;
   const waExpired = selected?.platform === "whatsapp" && (!selected.lastInboundAt || Date.now() - new Date(selected.lastInboundAt).getTime() >= 24 * 60 * 60 * 1000);
   const canReply = selected?.assignedTo === currentUser.id && !waExpired && !busy;
+  const separateCaption = draftFile && selected && (selected.platform === "instagram" || chatUploadFormat(selected.platform, draftFile)?.kind === "audio");
   const filterTitle = inboxFilters.find((item) => item.key === filter)?.label ?? "Inbox";
   const count = (key: Filter) => conversations.filter((item) => matchesFilter(item, key, currentUser.id)).length;
 
@@ -169,6 +189,7 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
     activeThreadId.current = id;
     if (id !== selectedId) { activeThreadRequest.current++; setMessages([]); }
     setSelectedId(id); setMobileThread(true); setMobileDetailsOpen(false); setQuickOpen(false); setDraft("");
+    setDraftFile(null);
     if (demo) {
       setMessages(demoMessages[id] || []);
       setConversations((previous) => previous.map((item) => item.id === id ? { ...item, unreadCount: 0 } : item));
@@ -210,8 +231,9 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
 
   async function sendMessage(event: React.FormEvent) {
     event.preventDefault();
-    if (!selected || !draft.trim() || !canReply) return;
-    const body = draft.trim(); setPendingAction("send");
+    if (!selected || (!draft.trim() && !draftFile) || !canReply) return;
+    const body = separateCaption ? "" : draft.trim();
+    setPendingAction("send");
     try {
       if (demo) {
         const message: InboxMessage = { id: `demo-${Date.now()}`, conversationId: selected.id, direction: "outbound", kind: "text", body, status: "sent", sentByName: currentUser.name, createdAt: new Date().toISOString() };
@@ -220,15 +242,33 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
         const replyReleaseAt = new Date(Date.now() + REPLY_RELEASE_SECONDS * 1000).toISOString();
         setConversations((previous) => previous.map((item) => item.id === selected.id ? { ...item, status: "open", replyReleaseAt, lastMessageAt: message.createdAt, lastMessagePreview: body } : item));
       } else {
-        const response = await fetch(`/api/conversations/${selected.id}/send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ body }) });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Gagal mengirim pesan");
+        const form = draftFile ? new FormData() : null;
+        if (form && draftFile) { form.set("body", body); form.set("file", draftFile); }
+        const response = await fetch(`/api/conversations/${selected.id}/send`, form
+          ? { method: "POST", body: form }
+          : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ body }) });
+        const data = await response.json().catch(() => null);
+        if (!response.ok) throw new Error(data?.error || "Gagal mengirim pesan");
         await Promise.all([refreshThread(selected.id), refreshInbox()]);
       }
-      setDraft(""); setQuickOpen(false);
+      if (demo || activeThreadId.current === selected.id) {
+        if (!separateCaption) setDraft("");
+        setDraftFile(null);
+        setQuickOpen(false);
+      }
       notify(demo ? "Pesan terkirim dalam mode demo" : "Pesan terkirim");
     } catch (err) { notify(err instanceof Error ? err.message : "Gagal mengirim pesan"); void refreshInbox(); }
     finally { setPendingAction(null); }
+  }
+
+  function chooseChatFile(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file || !selected || !canReply) return;
+    if (!file.size || file.size > MAX_CHAT_FILE_BYTES) { notify("Pilih file berisi data, maksimal 4 MB"); return; }
+    if (!chatUploadFormat(selected.platform, file)) { notify("Format lampiran tidak didukung di kanal ini"); return; }
+    setDraftFile(file);
+    setQuickOpen(false);
   }
 
   async function logout() {
@@ -255,6 +295,7 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
       setSelectedId(null);
       setMessages([]);
       setDraft("");
+      setDraftFile(null);
     }
     setView("inbox"); setFilter(next); setSearch(""); setMobileThread(false); setMobileDetailsOpen(false); setQuickOpen(false);
     closeSidebar("inbox");
@@ -312,16 +353,19 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
         <header className="chat-header"><button className="icon-button mobile-back" aria-label="Kembali ke daftar" onClick={() => { setMobileThread(false); setMobileDetailsOpen(false); }}><ArrowLeft size={20} /></button><div className={`contact-avatar header-avatar avatar-${selected.platform}`}>{initials(selected.contactName)}</div><div className="chat-heading"><strong>{contactLabel(selected)}</strong><span><span className={`mini-platform ${selected.platform}`}>{selected.platform === "whatsapp" ? <MessageCircle size={13} /> : <Instagram size={13} />}{selected.platform === "whatsapp" ? "WhatsApp" : "Instagram"}</span><span className="header-separator">·</span>{statusLabel(selected.status)}</span></div><div className="header-actions"><button className="icon-button" aria-label="Detail percakapan" ref={detailsTrigger} onClick={() => { if (window.innerWidth <= 1030) setMobileDetailsOpen(!mobileDetailsOpen); else setShowDetails(!showDetails); }}>{showDetails ? <PanelRightClose size={20} /> : <PanelRightOpen size={20} />}</button></div></header>
         <div className="chat-banner"><ShieldCheck size={16} /><span>Balas sebagai akun bisnis. Anggota tim lain dapat melihat percakapan ini.</span></div>
         <div className="message-scroll" key={selected.id} ref={messageScrollRef}><div className="date-divider"><span>{messages.length ? dateLabel(messages[0].createdAt) : "Hari ini"}</span></div>
-          {messages.map((message) => <div key={message.id} className={`message-line ${message.direction}`}><div className={`message-bubble ${message.direction}`}><p>{message.body}</p><div className="message-meta">{message.direction === "outbound" && message.sentByName && <span>{message.sentByName} · </span>}{timeLabel(message.createdAt)}{message.direction === "outbound" && (message.status === "read" ? <CheckCheck size={13} /> : <Check size={13} />)}{message.status === "failed" && <span className="failed-message">Gagal</span>}</div></div></div>)}
+          {messages.map((message) => <div key={message.id} className={`message-line ${message.direction}`}><div className={`message-bubble ${message.direction}`}><MessageAttachments message={message} platform={selected.platform} />{message.body && <p>{message.body}</p>}<div className="message-meta">{message.direction === "outbound" && message.sentByName && <span>{message.sentByName} · </span>}{timeLabel(message.createdAt)}{message.direction === "outbound" && (message.status === "read" ? <CheckCheck size={13} /> : <Check size={13} />)}{message.status === "failed" && <span className="failed-message">Gagal</span>}</div></div></div>)}
         </div>
         <div className="composer-area">
           {ownedByOther && <div className="composer-notice"><UserRound size={15} /> Sedang ditangani {selected.assignedName}. Minta pengalihan untuk membalas.</div>}
           {waExpired && <div className="composer-notice"><Clock3 size={15} /> Jendela balasan WhatsApp 24 jam berakhir. Balasan bebas tidak tersedia.</div>}
           {!selected.assignedTo && <div className="unassigned-notice"><span>Ambil percakapan ini untuk membalas.</span><button onClick={() => void changeConversation("claim")} disabled={busy}>Ambil percakapan <ArrowRight size={14} /></button></div>}
-          <form onSubmit={sendMessage} className="composer"><div className="composer-toolbar"><button type="button" className={quickOpen ? "toolbar-active" : ""} disabled={!canReply} ref={quickTrigger} aria-expanded={quickOpen && canReply} onClick={() => setQuickOpen(!quickOpen)}><Sparkles size={16} /> Balasan cepat</button><span>{draft.length}/1000</span></div>
+          <form onSubmit={sendMessage} className="composer"><div className="composer-toolbar"><div className="composer-actions"><button type="button" className={quickOpen ? "toolbar-active" : ""} disabled={!canReply || Boolean(separateCaption)} ref={quickTrigger} aria-expanded={quickOpen && canReply} onClick={() => setQuickOpen(!quickOpen)}><Sparkles size={16} /> Balasan cepat</button>
+            {!demo && <><input ref={fileInput} type="file" hidden accept={chatUploadAccept(selected.platform)} onChange={chooseChatFile} /><button type="button" disabled={!canReply} onClick={() => fileInput.current?.click()}><Paperclip size={16} aria-hidden="true" /> Lampiran</button></>}
+            </div><span>{draft.length}/1000</span></div>
             {quickOpen && canReply && <div className="quick-menu" ref={quickMenu}>{quickReplies.map((reply) => <button type="button" key={reply.label} onClick={() => { setDraft(reply.body); setQuickOpen(false); }}><strong>{reply.label}</strong><span>{reply.body}</span></button>)}</div>}
-            <textarea aria-label="Tulis balasan" placeholder="Tulis balasan untuk pelanggan..." maxLength={1000} rows={3} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} disabled={!canReply} />
-            <div className="composer-bottom"><span>Enter untuk kirim · Shift + Enter untuk baris baru</span><button type="submit" disabled={!draft.trim() || !canReply}><Send size={16} />{pendingAction === "send" ? "Mengirim..." : "Kirim balasan"}</button></div>
+            {draftFile && <div className="chat-draft-file"><Paperclip size={15} aria-hidden="true" /><span>{draftFile.name}</span><button type="button" className="icon-button" aria-label="Lepas lampiran" disabled={busy} onClick={() => setDraftFile(null)}><X size={16} aria-hidden="true" /></button></div>}
+            <textarea aria-label="Tulis balasan" placeholder="Tulis balasan untuk pelanggan..." maxLength={1000} rows={3} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} disabled={!canReply || Boolean(separateCaption)} />
+            <div className="composer-bottom"><span className={separateCaption ? "separate-caption" : undefined}>{separateCaption ? "Teks bisa dikirim sebagai pesan terpisah." : "Enter untuk kirim · Shift + Enter untuk baris baru"}</span><button type="submit" disabled={(!draft.trim() && !draftFile) || !canReply}><Send size={16} />{pendingAction === "send" ? "Mengirim..." : draftFile ? "Kirim lampiran" : "Kirim balasan"}</button></div>
           </form>
         </div>
       </>}

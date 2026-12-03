@@ -1,3 +1,5 @@
+import type { ChatAttachment } from "./chat-attachment-types";
+
 export type Platform = "whatsapp" | "instagram";
 export type ConversationStatus = "open" | "pending" | "closed";
 export const REPLY_RELEASE_SECONDS = 10;
@@ -31,4 +33,5 @@ export type InboxMessage = {
   status: MessageStatus;
   sentByName: string | null;
   createdAt: string;
+  attachments?: ChatAttachment[];
 };

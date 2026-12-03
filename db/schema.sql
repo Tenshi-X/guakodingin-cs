@@ -70,6 +70,19 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS messages_conversation_idx ON messages(conversation_id, created_at);
 CREATE INDEX IF NOT EXISTS messages_created_at_idx ON messages(created_at);
 
+CREATE TABLE IF NOT EXISTS chat_attachments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  message_id uuid NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  position integer NOT NULL CHECK (position >= 0),
+  file_name text,
+  mime_type text,
+  file_data bytea CHECK (octet_length(file_data) BETWEEN 1 AND 4194304),
+  expires_at timestamptz NOT NULL,
+  UNIQUE (message_id, position)
+);
+CREATE INDEX IF NOT EXISTS chat_attachments_expiry_idx ON chat_attachments(expires_at)
+  WHERE file_data IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS team_notes (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   kind text NOT NULL CHECK (kind IN ('template', 'note')),
