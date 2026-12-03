@@ -12,7 +12,7 @@ import { demoAgents, demoConversations, demoMessages } from "@/lib/demo";
 import TeamNotes from "./team-notes";
 import WorkspaceDashboard from "./workspace-dashboard";
 
-type Filter = "all" | "mine" | ConversationStatus | Conversation["platform"];
+type Filter = "all" | "mine" | ConversationStatus;
 type View = "inbox" | "notes" | "dashboard";
 type Props = { currentUser: Agent; demo: boolean; loginAvailable?: boolean };
 const inboxFilters = [
@@ -22,8 +22,6 @@ const inboxFilters = [
   { key: "closed", label: "Selesai", icon: Archive },
   { key: "mine", label: "Ditugaskan ke saya", icon: UserRound },
 ] as const;
-const channels = [{ key: "whatsapp", label: "WhatsApp", dot: "wa" }, { key: "instagram", label: "Instagram", dot: "ig" }] as const;
-const filterLabels = [...inboxFilters, ...channels];
 const quickReplies = [
   { label: "Salam", body: "Halo Kak! Terima kasih sudah menghubungi kami. Ada yang bisa kami bantu?" },
   { label: "Portofolio", body: "Tentu, Kak. Kami bisa kirimkan contoh proyek yang relevan dengan kebutuhan Kakak. Boleh cerita bisnisnya bergerak di bidang apa?" },
@@ -43,7 +41,7 @@ function statusLabel(status: ConversationStatus) { return status === "open" ? "A
 function matchesFilter(item: Conversation, filter: Filter, userId: string) {
   if (filter === "all") return true;
   if (filter === "mine") return item.assignedTo === userId;
-  return filter === item.status || filter === item.platform;
+  return filter === item.status;
 }
 
 export default function InboxApp({ currentUser, demo, loginAvailable = true }: Props) {
@@ -69,6 +67,9 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
   const messageScrollRef = useRef<HTMLDivElement>(null);
   const inboxRequest = useRef(0);
   const sidebarClose = useRef<HTMLButtonElement>(null);
+  const detailsTrigger = useRef<HTMLButtonElement>(null);
+  const quickTrigger = useRef<HTMLButtonElement>(null);
+  const quickMenu = useRef<HTMLDivElement>(null);
   const activeThreadRequest = useRef(0);
   const activeThreadId = useRef<string | null>(null);
 
@@ -77,7 +78,7 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
   const ownedByOther = !!selected?.assignedTo && selected.assignedTo !== currentUser.id;
   const waExpired = selected?.platform === "whatsapp" && (!selected.lastInboundAt || Date.now() - new Date(selected.lastInboundAt).getTime() >= 24 * 60 * 60 * 1000);
   const canReply = selected?.assignedTo === currentUser.id && !waExpired && !busy;
-  const filterTitle = filterLabels.find((item) => item.key === filter)?.label ?? "Inbox";
+  const filterTitle = inboxFilters.find((item) => item.key === filter)?.label ?? "Inbox";
   const count = (key: Filter) => conversations.filter((item) => matchesFilter(item, key, currentUser.id)).length;
 
   const notify = (message: string) => { setToast(message); window.setTimeout(() => setToast(""), 3600); };
@@ -137,7 +138,29 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
     return () => window.clearInterval(timer);
   }, [selectedId, demo, refreshThread, view]);
 
-  useEffect(() => { if (sidebarOpen) sidebarClose.current?.focus(); }, [sidebarOpen]);
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    sidebarClose.current?.focus();
+    const narrow = window.matchMedia("(max-width: 960px)");
+    const reset = () => { if (!narrow.matches) setSidebarOpen(false); };
+    narrow.addEventListener("change", reset);
+    return () => narrow.removeEventListener("change", reset);
+  }, [sidebarOpen]);
+
+  useEffect(() => {
+    if (!quickOpen && !mobileDetailsOpen) return;
+    function onPointerDown(event: PointerEvent) {
+      if (quickOpen && event.target instanceof Node && !quickMenu.current?.contains(event.target) && !quickTrigger.current?.contains(event.target)) setQuickOpen(false);
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      if (mobileDetailsOpen) { setMobileDetailsOpen(false); detailsTrigger.current?.focus(); }
+      else if (quickOpen) { setQuickOpen(false); quickTrigger.current?.focus(); }
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => { document.removeEventListener("pointerdown", onPointerDown); document.removeEventListener("keydown", onKeyDown); };
+  }, [quickOpen, mobileDetailsOpen]);
 
   useEffect(() => { setNotesDraft(selected?.notes || ""); setNotesEditing(false); }, [selectedId, selected?.notes]);
   useEffect(() => { messageScrollRef.current?.scrollTo({ top: messageScrollRef.current.scrollHeight }); }, [selectedId, messages]);
@@ -233,12 +256,12 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
       setMessages([]);
       setDraft("");
     }
-    setView("inbox"); setFilter(next); setSearch(""); setMobileThread(false); setMobileDetailsOpen(false);
+    setView("inbox"); setFilter(next); setSearch(""); setMobileThread(false); setMobileDetailsOpen(false); setQuickOpen(false);
     closeSidebar("inbox");
   }
 
   function navigateWorkspace(next: "notes" | "dashboard") {
-    setView(next); setMobileThread(false); setMobileDetailsOpen(false); closeSidebar(next);
+    setView(next); setMobileThread(false); setMobileDetailsOpen(false); setQuickOpen(false); closeSidebar(next);
   }
 
   function sidebarButton(target: View) {
@@ -247,6 +270,7 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
   }
 
   return <div className={`app-shell ${mobileThread ? "mobile-thread" : ""} ${sidebarOpen ? "sidebar-open" : ""}`}>
+    {sidebarOpen && <div className="sidebar-backdrop" aria-hidden="true" onClick={() => closeSidebar()} />}
     <aside className="navigation" id="workspace-sidebar" onKeyDown={(event) => { if (event.key === "Escape") closeSidebar(); }}>
       <div className="nav-brand"><div className="brand-logo"><MessageCircleMore size={20} /></div><div><strong>Guakodingin</strong><span>TEAM INBOX</span></div><button type="button" className="sidebar-toggle sidebar-close icon-button" aria-label="Tutup sidebar" ref={sidebarClose} onClick={() => closeSidebar()}><X size={22} aria-hidden="true" /></button></div>
       <nav className="nav-filters" aria-label="Ringkasan workspace"><button type="button" aria-current={view === "dashboard" || undefined} className={view === "dashboard" ? "selected" : ""} onClick={() => navigateWorkspace("dashboard")}><LayoutDashboard size={17} aria-hidden="true" />Dashboard</button></nav>
@@ -256,12 +280,6 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
           <Icon size={17} aria-hidden="true" />{label}<span aria-hidden="true">{count(key)}</span>
         </button>)}
       </nav>
-      <div className="nav-section-title channel-title">CHANNEL</div>
-      <nav className="nav-filters" aria-label="Filter channel">
-        {channels.map(({ key, label, dot }) => <button type="button" key={key} aria-current={view === "inbox" && filter === key || undefined} className={view === "inbox" && filter === key ? "selected" : ""} onClick={() => navigateInbox(key)}>
-          <span className={`channel-dot ${dot}`} aria-hidden="true" />{label}<span aria-hidden="true">{count(key)}</span>
-        </button>)}
-      </nav>
       <div className="nav-section-title channel-title">TIM</div>
       <nav className="nav-filters" aria-label="Ruang tim"><button type="button" aria-current={view === "notes" || undefined} className="nav-team-notes" onClick={() => navigateWorkspace("notes")}><StickyNote size={19} aria-hidden="true" />Catatan Tim</button></nav>
       <div className="nav-spacer" />
@@ -269,8 +287,9 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
       <div className="nav-user"><div className="user-avatar">{initials(currentUser.name)}</div><div><strong>{currentUser.name}</strong><span>{currentUser.role === "owner" ? "Pemilik workspace" : "Anggota tim"}</span></div><button aria-label="Keluar" title="Keluar" onClick={logout}><LogOut size={18} /></button></div>
     </aside>
 
+    <div className="workspace-content" inert={sidebarOpen}>
     <TeamNotes active={view === "notes"} demo={demo} userName={currentUser.name} sidebarButton={sidebarButton("notes")} />
-    {view === "dashboard" && <WorkspaceDashboard demo={demo} user={currentUser} sidebarButton={sidebarButton("dashboard")} />}
+    {view === "dashboard" && <WorkspaceDashboard demo={demo} user={currentUser} conversations={conversations} sidebarButton={sidebarButton("dashboard")} />}
     {view === "inbox" && <>
     <section className="list-panel">
       <header className="list-header">{sidebarButton("inbox")}<h1>{filterTitle} <span>{filtered.length}</span></h1></header>
@@ -290,7 +309,7 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
 
     <main className="chat-panel">
       {!selected ? <div className="empty-chat"><div className="empty-chat-icon"><MessageCircleMore size={32} /></div><h2>Pilih percakapan</h2><p>Semua pesan WhatsApp dan Instagram akan tampil dalam satu tempat.</p></div> : <>
-        <header className="chat-header"><button className="icon-button mobile-back" aria-label="Kembali ke daftar" onClick={() => { setMobileThread(false); setMobileDetailsOpen(false); }}><ArrowLeft size={20} /></button><div className={`contact-avatar header-avatar avatar-${selected.platform}`}>{initials(selected.contactName)}</div><div className="chat-heading"><strong>{contactLabel(selected)}</strong><span><span className={`mini-platform ${selected.platform}`}>{selected.platform === "whatsapp" ? <MessageCircle size={13} /> : <Instagram size={13} />}{selected.platform === "whatsapp" ? "WhatsApp" : "Instagram"}</span><span className="header-separator">·</span>{statusLabel(selected.status)}</span></div><div className="header-actions"><button className="icon-button" aria-label="Detail percakapan" onClick={() => { if (window.innerWidth <= 1030) setMobileDetailsOpen(!mobileDetailsOpen); else setShowDetails(!showDetails); }}>{showDetails ? <PanelRightClose size={20} /> : <PanelRightOpen size={20} />}</button></div></header>
+        <header className="chat-header"><button className="icon-button mobile-back" aria-label="Kembali ke daftar" onClick={() => { setMobileThread(false); setMobileDetailsOpen(false); }}><ArrowLeft size={20} /></button><div className={`contact-avatar header-avatar avatar-${selected.platform}`}>{initials(selected.contactName)}</div><div className="chat-heading"><strong>{contactLabel(selected)}</strong><span><span className={`mini-platform ${selected.platform}`}>{selected.platform === "whatsapp" ? <MessageCircle size={13} /> : <Instagram size={13} />}{selected.platform === "whatsapp" ? "WhatsApp" : "Instagram"}</span><span className="header-separator">·</span>{statusLabel(selected.status)}</span></div><div className="header-actions"><button className="icon-button" aria-label="Detail percakapan" ref={detailsTrigger} onClick={() => { if (window.innerWidth <= 1030) setMobileDetailsOpen(!mobileDetailsOpen); else setShowDetails(!showDetails); }}>{showDetails ? <PanelRightClose size={20} /> : <PanelRightOpen size={20} />}</button></div></header>
         <div className="chat-banner"><ShieldCheck size={16} /><span>Balas sebagai akun bisnis. Anggota tim lain dapat melihat percakapan ini.</span></div>
         <div className="message-scroll" key={selected.id} ref={messageScrollRef}><div className="date-divider"><span>{messages.length ? dateLabel(messages[0].createdAt) : "Hari ini"}</span></div>
           {messages.map((message) => <div key={message.id} className={`message-line ${message.direction}`}><div className={`message-bubble ${message.direction}`}><p>{message.body}</p><div className="message-meta">{message.direction === "outbound" && message.sentByName && <span>{message.sentByName} · </span>}{timeLabel(message.createdAt)}{message.direction === "outbound" && (message.status === "read" ? <CheckCheck size={13} /> : <Check size={13} />)}{message.status === "failed" && <span className="failed-message">Gagal</span>}</div></div></div>)}
@@ -299,8 +318,8 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
           {ownedByOther && <div className="composer-notice"><UserRound size={15} /> Sedang ditangani {selected.assignedName}. Minta pengalihan untuk membalas.</div>}
           {waExpired && <div className="composer-notice"><Clock3 size={15} /> Jendela balasan WhatsApp 24 jam berakhir. Balasan bebas tidak tersedia.</div>}
           {!selected.assignedTo && <div className="unassigned-notice"><span>Ambil percakapan ini untuk membalas.</span><button onClick={() => void changeConversation("claim")} disabled={busy}>Ambil percakapan <ArrowRight size={14} /></button></div>}
-          <form onSubmit={sendMessage} className="composer"><div className="composer-toolbar"><button type="button" className={quickOpen ? "toolbar-active" : ""} disabled={!canReply} onClick={() => setQuickOpen(!quickOpen)}><Sparkles size={16} /> Balasan cepat</button><span>{draft.length}/1000</span></div>
-            {quickOpen && canReply && <div className="quick-menu">{quickReplies.map((reply) => <button type="button" key={reply.label} onClick={() => { setDraft(reply.body); setQuickOpen(false); }}><strong>{reply.label}</strong><span>{reply.body}</span></button>)}</div>}
+          <form onSubmit={sendMessage} className="composer"><div className="composer-toolbar"><button type="button" className={quickOpen ? "toolbar-active" : ""} disabled={!canReply} ref={quickTrigger} aria-expanded={quickOpen && canReply} onClick={() => setQuickOpen(!quickOpen)}><Sparkles size={16} /> Balasan cepat</button><span>{draft.length}/1000</span></div>
+            {quickOpen && canReply && <div className="quick-menu" ref={quickMenu}>{quickReplies.map((reply) => <button type="button" key={reply.label} onClick={() => { setDraft(reply.body); setQuickOpen(false); }}><strong>{reply.label}</strong><span>{reply.body}</span></button>)}</div>}
             <textarea aria-label="Tulis balasan" placeholder="Tulis balasan untuk pelanggan..." maxLength={1000} rows={3} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} disabled={!canReply} />
             <div className="composer-bottom"><span>Enter untuk kirim · Shift + Enter untuk baris baru</span><button type="submit" disabled={!draft.trim() || !canReply}><Send size={16} />{pendingAction === "send" ? "Mengirim..." : "Kirim balasan"}</button></div>
           </form>
@@ -308,6 +327,7 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
       </>}
     </main>
 
+    {selected && mobileDetailsOpen && <div className="details-backdrop" aria-hidden="true" onClick={() => { setMobileDetailsOpen(false); detailsTrigger.current?.focus(); }} />}
     {selected && (showDetails || mobileDetailsOpen) && <aside className={`details-panel ${mobileDetailsOpen ? "mobile-open" : ""}`}><div className="details-head"><strong>Detail percakapan</strong><button className="icon-button" aria-label="Tutup detail" onClick={() => { setShowDetails(false); setMobileDetailsOpen(false); }}><X size={18} /></button></div><div className="details-scroll"><div className={`profile-avatar avatar-${selected.platform}`}>{initials(selected.contactName)}</div><h2>{selected.contactName}</h2><p className="profile-contact">{selected.phone ? `+${selected.phone}` : selected.username ? `@${selected.username}` : "Pelanggan Instagram"}</p><span className={`profile-channel ${selected.platform}`}>{selected.platform === "whatsapp" ? <MessageCircle size={13} /> : <Instagram size={13} />}{selected.platform === "whatsapp" ? "WhatsApp" : "Instagram"}</span>
       <div className="detail-divider" /><div className="detail-section"><h3>PENANGGUNG JAWAB</h3><select aria-label="Penanggung jawab" value={selected.assignedTo || ""} disabled={busy || (ownedByOther && currentUser.role !== "owner")} onChange={(event) => void changeConversation("assign", event.target.value || null)}><option value="">Belum ditugaskan</option>{agents.map((agent) => <option key={agent.id} value={agent.id} disabled={agent.id === currentUser.id}>{agent.name}</option>)}</select></div>
       <div className="detail-section"><h3>STATUS</h3><div className="status-options">{(["open", "pending", "closed"] as const).map((status) => <button key={status} className={selected.status === status ? "chosen" : ""} disabled={busy || (ownedByOther && currentUser.role !== "owner")} onClick={() => void changeConversation("status", status)}>{status === "open" ? <span className="status-dot green" /> : status === "pending" ? <Clock3 size={14} /> : <Archive size={14} />}{statusLabel(status)}</button>)}</div></div>
@@ -315,6 +335,7 @@ export default function InboxApp({ currentUser, demo, loginAvailable = true }: P
       <div className="detail-divider" /><div className="detail-section detail-meta"><h3>INFORMASI</h3><div><span>Pesan terakhir</span><strong>{timeLabel(selected.lastMessageAt)}</strong></div><div><span>Channel</span><strong>{selected.platform === "whatsapp" ? "WhatsApp" : "Instagram"}</strong></div></div>
     </div></aside>}
     </>}
+    </div>
     {demo && <div className="demo-banner"><Sparkles size={15} /><span>Mode demo · Perubahan hanya tampil di browser ini</span>{loginAvailable && <a href="/login">Masuk <ArrowRight size={14} /></a>}</div>}
     {toast && <div className="toast" role="status"><Check size={16} />{toast}<button aria-label="Tutup" onClick={() => setToast("")}><X size={14} /></button></div>}
   </div>;

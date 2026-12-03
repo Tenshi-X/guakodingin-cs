@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Copy, Download, FileText, Plus, Search, StickyNote } from "lucide-react";
-import { MAX_NOTE_BODY, MAX_NOTE_FILE_BYTES, MAX_NOTE_TITLE, type TeamNote } from "@/lib/team-note-types";
+import { MAX_NOTE_BODY, MAX_NOTE_FILE_BYTES, MAX_NOTE_FILE_MB, MAX_NOTE_TITLE, NOTE_FILE_PART_BYTES, type TeamNote } from "@/lib/team-note-types";
 
 type LocalNote = TeamNote & { file?: File };
 
@@ -12,6 +12,26 @@ async function notesRequest(path: string, init?: RequestInit) {
   const data = await response.json().catch(() => null);
   if (!response.ok) throw new Error(data?.error || "Permintaan catatan gagal. Coba lagi.");
   return data;
+}
+
+async function stageAttachment(data: FormData) {
+  const file = data.get("file");
+  if (!(file instanceof File) || file.size === 0) return;
+  const uploadId = crypto.randomUUID();
+  for (let offset = 0; offset < file.size; offset += NOTE_FILE_PART_BYTES) {
+    await notesRequest(`/upload?uploadId=${uploadId}&part=${offset / NOTE_FILE_PART_BYTES}`, {
+      method: "PUT", body: file.slice(offset, offset + NOTE_FILE_PART_BYTES),
+    });
+  }
+  data.delete("file");
+  data.set("uploadId", uploadId);
+  data.set("uploadName", file.name);
+  data.set("uploadSize", String(file.size));
+}
+
+function outsideDialog(dialog: HTMLDialogElement, x: number, y: number) {
+  const bounds = dialog.getBoundingClientRect();
+  return x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom;
 }
 
 export default function TeamNotes({ active, demo, userName, sidebarButton }: {
@@ -27,6 +47,7 @@ export default function TeamNotes({ active, demo, userName, sidebarButton }: {
   const [status, setStatus] = useState("");
   const [editor, setEditor] = useState<LocalNote | "new" | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
+  const pressedBackdrop = useRef(false);
   const addButton = useRef<HTMLButtonElement>(null);
 
   const loadNotes = useCallback(async () => {
@@ -49,6 +70,7 @@ export default function TeamNotes({ active, demo, userName, sidebarButton }: {
 
   function openEditor(note: LocalNote | "new") {
     setStatus("");
+    pressedBackdrop.current = false;
     setEditor(note);
   }
 
@@ -64,6 +86,7 @@ export default function TeamNotes({ active, demo, userName, sidebarButton }: {
       };
       setNotes((previous) => [updated, ...previous.filter((note) => note.id !== updated.id)]);
     } else {
+      await stageAttachment(data);
       if (current) data.set("revision", String(current.revision));
       await notesRequest(current ? `/${current.id}` : "", { method: current ? "PATCH" : "POST", body: data });
       await loadNotes();
@@ -131,6 +154,12 @@ export default function TeamNotes({ active, demo, userName, sidebarButton }: {
       </div>}
     </div>
     <dialog className="team-note-dialog" ref={dialog} aria-labelledby="team-note-editor-title" onClose={() => setEditor(null)}
+      onPointerDown={(event) => { pressedBackdrop.current = event.target === event.currentTarget && outsideDialog(event.currentTarget, event.clientX, event.clientY); }}
+      onClick={(event) => {
+        if (pressedBackdrop.current && event.target === event.currentTarget && outsideDialog(event.currentTarget, event.clientX, event.clientY)
+          && !event.currentTarget.querySelector("fieldset:disabled")) event.currentTarget.close();
+        pressedBackdrop.current = false;
+      }}
       onCancel={(event) => { if (event.currentTarget.querySelector("fieldset:disabled")) event.preventDefault(); }}>
       {editor && <NoteEditor note={editor === "new" ? null : editor} save={save} remove={remove}
         close={() => dialog.current?.close()} reload={demo ? undefined : loadNotes} />}
@@ -166,7 +195,7 @@ function NoteEditor({ note, save, remove, close, reload }: {
     const form = new FormData(event.currentTarget);
     if (!String(form.get("title")).trim()) { setError("Isi judul catatan."); return; }
     if (!String(form.get("body")).trim()) { setError("Isi teks catatan."); return; }
-    if ((fileInput.current?.files?.[0]?.size ?? 0) > MAX_NOTE_FILE_BYTES) { setError("Ukuran lampiran maksimal 3 MB."); return; }
+    if ((fileInput.current?.files?.[0]?.size ?? 0) > MAX_NOTE_FILE_BYTES) { setError(`Ukuran lampiran maksimal ${MAX_NOTE_FILE_MB} MB.`); return; }
     form.set("removeFile", String(removeFile));
     void run(() => save(form, note));
   }
@@ -178,7 +207,7 @@ function NoteEditor({ note, save, remove, close, reload }: {
       <label>Teks<textarea name="body" defaultValue={note?.body} maxLength={MAX_NOTE_BODY} required rows={6} /></label>
       {note?.fileName && !removeFile && <div className="team-note-current-file"><FileText size={17} aria-hidden="true" /><span>{note.fileName}</span><button type="button" onClick={() => setRemoveFile(true)}>Lepas</button></div>}
       {removeFile && <button type="button" className="undo-file" onClick={() => setRemoveFile(false)}>Pertahankan lampiran lama</button>}
-      <label>{note?.fileName && !removeFile ? "Ganti lampiran" : "Lampiran (opsional)"} <span className="team-note-file-hint">Maksimal 3 MB</span><input name="file" type="file" ref={fileInput} /></label>
+      <label>{note?.fileName && !removeFile ? "Ganti lampiran" : "Lampiran (opsional)"} <span className="team-note-file-hint">Maksimal {MAX_NOTE_FILE_MB} MB</span><input name="file" type="file" ref={fileInput} /></label>
     </fieldset>
     {error && <p className="team-note-error" role="alert">{error}</p>}
     {note && confirmDelete && <div className="team-note-confirm"><p>Hapus catatan ini untuk seluruh tim?</p><button type="button" disabled={busy} onClick={() => void run(() => remove(note))}>Ya, hapus</button><button type="button" disabled={busy} onClick={() => setConfirmDelete(false)}>Kembali</button></div>}

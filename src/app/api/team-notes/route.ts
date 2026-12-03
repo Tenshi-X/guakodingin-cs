@@ -13,6 +13,6 @@ export async function POST(request: Request) {
   if (!sameOrigin(request)) return NextResponse.json({ error: "Permintaan tidak valid." }, { status: 403 });
   const form = await readNoteForm(request);
   if (form.error) return NextResponse.json({ error: form.error }, { status: form.status });
-  await createTeamNote(form.input, user.id);
+  if (!await createTeamNote(form.input, user.id)) return NextResponse.json({ error: "Lampiran belum lengkap. Coba simpan kembali." }, { status: 409 });
   return NextResponse.json({ ok: true }, { status: 201 });
 }

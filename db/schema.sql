@@ -81,7 +81,19 @@ CREATE TABLE IF NOT EXISTS team_notes (
   updated_by uuid REFERENCES app_users(id) ON DELETE SET NULL,
   updated_at timestamptz NOT NULL DEFAULT now(),
   CHECK ((file_name IS NULL) = (file_data IS NULL)),
-  CHECK (octet_length(file_data) <= 3145728)
+  CONSTRAINT team_notes_file_data_check CHECK (octet_length(file_data) <= 10485760)
 );
 CREATE INDEX IF NOT EXISTS team_notes_updated_idx ON team_notes(updated_at DESC, id);
 ALTER TABLE team_notes ALTER COLUMN kind SET DEFAULT 'note';
+ALTER TABLE team_notes DROP CONSTRAINT IF EXISTS team_notes_file_data_check,
+  ADD CONSTRAINT team_notes_file_data_check CHECK (octet_length(file_data) <= 10485760);
+
+CREATE TABLE IF NOT EXISTS team_note_upload_parts (
+  user_id uuid NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  upload_id uuid NOT NULL,
+  part integer NOT NULL CHECK (part BETWEEN 0 AND 3),
+  data bytea NOT NULL CHECK (octet_length(data) BETWEEN 1 AND 3145728),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, upload_id, part)
+);
+CREATE INDEX IF NOT EXISTS team_note_upload_parts_created_idx ON team_note_upload_parts(created_at);

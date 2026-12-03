@@ -14,7 +14,15 @@ export async function GET(_request: Request, { params }: Params) {
   const file = await getTeamNoteFile(id);
   if (!file) return NextResponse.json({ error: "Lampiran tidak ditemukan." }, { status: 404 });
   const name = encodeURIComponent(file.name).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16)}`);
-  return new Response(Uint8Array.from(Buffer.from(file.data, "base64")), { headers: {
+  const bytes = Buffer.from(file.data, "base64");
+  let offset = 0;
+  const stream = new ReadableStream<Uint8Array>({ pull(controller) {
+    const end = Math.min(offset + 256 * 1024, bytes.length);
+    if (end > offset) controller.enqueue(bytes.subarray(offset, end));
+    offset = end;
+    if (offset === bytes.length) controller.close();
+  } });
+  return new Response(stream, { headers: {
     "Content-Type": "application/octet-stream",
     "Content-Disposition": `attachment; filename*=UTF-8''${name}`,
     "X-Content-Type-Options": "nosniff",
@@ -31,7 +39,9 @@ export async function PATCH(request: Request, { params }: Params) {
   const form = await readNoteForm(request);
   if (form.error) return NextResponse.json({ error: form.error }, { status: form.status });
   if (!form.revision) return invalid();
-  if (!await updateTeamNote(id, form.revision, form.input, user.id)) return conflict();
+  const result = await updateTeamNote(id, form.revision, form.input, user.id);
+  if (result === "missing-file") return NextResponse.json({ error: "Lampiran belum lengkap. Coba simpan kembali." }, { status: 409 });
+  if (result === "conflict") return conflict();
   return NextResponse.json({ ok: true });
 }
 

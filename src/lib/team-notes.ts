@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { MAX_NOTE_BODY, MAX_NOTE_FILE_BYTES, MAX_NOTE_TITLE, type TeamNote } from "./team-note-types";
+import { MAX_NOTE_BODY, MAX_NOTE_FILE_BYTES, MAX_NOTE_FILE_MB, MAX_NOTE_TITLE, NOTE_FILE_PART_BYTES, type TeamNote } from "./team-note-types";
 
 export const noteIdPattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
@@ -10,8 +10,8 @@ export function noteRevision(value: unknown) {
 }
 
 export async function readNoteForm(request: Request) {
-  const cap = MAX_NOTE_FILE_BYTES + 128 * 1024;
-  if (Number(request.headers.get("content-length")) > cap) return { error: "Ukuran lampiran maksimal 3 MB.", status: 413 } as const;
+  const cap = NOTE_FILE_PART_BYTES + 128 * 1024;
+  if (Number(request.headers.get("content-length")) > cap) return { error: "Unggah lampiran dari Catatan Tim.", status: 413 } as const;
   const form = await request.formData().catch(() => null);
   if (!form) return { error: "Form catatan tidak valid.", status: 400 } as const;
 
@@ -25,9 +25,18 @@ export async function readNoteForm(request: Request) {
 
   const file = form.get("file");
   const upload = file instanceof File && file.name ? file : null;
-  if (upload && upload.size > MAX_NOTE_FILE_BYTES) return { error: "Ukuran lampiran maksimal 3 MB.", status: 413 } as const;
-  const attachment = upload ? {
-    name: Array.from(upload.name.replace(/[\p{Cc}\p{Cf}/\\]/gu, "_")).slice(0, 160).join("") || "lampiran",
+  if (upload && upload.size > NOTE_FILE_PART_BYTES) return { error: "Unggah lampiran dari Catatan Tim.", status: 413 } as const;
+  const uploadId = form.get("uploadId");
+  const uploadName = form.get("uploadName");
+  const uploadSize = Number(form.get("uploadSize"));
+  if (uploadId !== null && (typeof uploadId !== "string" || !noteIdPattern.test(uploadId)
+    || typeof uploadName !== "string" || !uploadName.trim() || !Number.isInteger(uploadSize) || uploadSize <= 0 || uploadSize > MAX_NOTE_FILE_BYTES)) {
+    return { error: `Lampiran tidak valid. Ukuran maksimal ${MAX_NOTE_FILE_MB} MB.`, status: 400 } as const;
+  }
+  const attachment = typeof uploadId === "string" && typeof uploadName === "string" ? {
+    name: cleanFileName(uploadName), uploadId, size: uploadSize, data: null,
+  } : upload ? {
+    name: cleanFileName(upload.name), uploadId: null, size: upload.size,
     data: Buffer.from(await upload.arrayBuffer()).toString("base64"),
   } : null;
   return { input: { title: title.trim(), body: body.trim(), attachment, removeFile: form.get("removeFile") === "true" },
@@ -35,6 +44,29 @@ export async function readNoteForm(request: Request) {
 }
 
 type NoteInput = NonNullable<Awaited<ReturnType<typeof readNoteForm>>["input"]>;
+
+function cleanFileName(name: string) {
+  return Array.from(name.toWellFormed().replace(/[\p{Cc}\p{Cf}/\\]/gu, "_")).slice(0, 160).join("") || "lampiran";
+}
+
+export async function stageNotePart(userId: string, uploadId: string, part: number, data: ArrayBuffer) {
+  await db()`WITH expired AS (
+    DELETE FROM team_note_upload_parts WHERE created_at < now() - interval '1 hour'
+      AND (user_id, upload_id, part) <> (${userId}::uuid, ${uploadId}::uuid, ${part}::integer)
+  )
+  INSERT INTO team_note_upload_parts (user_id, upload_id, part, data)
+  VALUES (${userId}, ${uploadId}, ${part}, decode(${Buffer.from(data).toString("base64")}, 'base64'))
+  ON CONFLICT (user_id, upload_id, part) DO UPDATE SET data = EXCLUDED.data, created_at = now()`;
+}
+
+function attachmentBytes(sql: ReturnType<typeof db>, attachment: NoteInput["attachment"], userId: string) {
+  if (!attachment?.uploadId) return sql`decode(${attachment?.data ?? null}, 'base64')`;
+  const count = Math.ceil(attachment.size / NOTE_FILE_PART_BYTES);
+  return sql`(SELECT string_agg(data, ''::bytea ORDER BY part) FROM team_note_upload_parts
+    WHERE user_id = ${userId} AND upload_id = ${attachment.uploadId} AND created_at >= now() - interval '1 hour'
+    HAVING count(*) = ${count} AND bool_and(part < ${count}
+      AND octet_length(data) = least(${NOTE_FILE_PART_BYTES}::integer, ${attachment.size}::integer - part * ${NOTE_FILE_PART_BYTES}::integer)))`;
+}
 
 export async function listTeamNotes(): Promise<TeamNote[]> {
   return await db()`SELECT n.id, n.title, n.body, n.file_name AS "fileName", n.revision,
@@ -44,19 +76,33 @@ export async function listTeamNotes(): Promise<TeamNote[]> {
 }
 
 export async function createTeamNote(input: NoteInput, userId: string) {
-  await db()`INSERT INTO team_notes (title, body, file_name, file_data, updated_by)
-    VALUES (${input.title}, ${input.body}, ${input.attachment?.name ?? null},
-      decode(${input.attachment?.data ?? null}, 'base64'), ${userId})`;
+  const sql = db();
+  const [result] = await sql`WITH file AS (SELECT ${attachmentBytes(sql, input.attachment, userId)} AS data), saved AS (
+    INSERT INTO team_notes (title, body, file_name, file_data, updated_by)
+    SELECT ${input.title}, ${input.body}, ${input.attachment?.name ?? null}, data, ${userId} FROM file
+    WHERE ${input.attachment?.name ?? null}::text IS NULL OR data IS NOT NULL RETURNING id
+  ), consumed AS (
+    DELETE FROM team_note_upload_parts WHERE user_id = ${userId} AND upload_id = ${input.attachment?.uploadId ?? null}
+    AND EXISTS (SELECT FROM saved)
+  ) SELECT EXISTS (SELECT FROM saved) AS saved`;
+  return result.saved as boolean;
 }
 
 export async function updateTeamNote(id: string, revision: number, input: NoteInput, userId: string) {
   const replaceFile = input.attachment !== null || input.removeFile;
-  const rows = await db()`UPDATE team_notes SET title = ${input.title}, body = ${input.body},
+  const sql = db();
+  const [result] = await sql`WITH file AS (SELECT ${attachmentBytes(sql, input.attachment, userId)} AS data), saved AS (
+    UPDATE team_notes SET title = ${input.title}, body = ${input.body},
     file_name = CASE WHEN ${replaceFile} THEN ${input.attachment?.name ?? null} ELSE file_name END,
-    file_data = CASE WHEN ${replaceFile} THEN decode(${input.attachment?.data ?? null}, 'base64') ELSE file_data END,
+    file_data = CASE WHEN ${replaceFile} THEN file.data ELSE file_data END,
     updated_by = ${userId}, updated_at = now(), revision = revision + 1
-    WHERE id = ${id} AND revision = ${revision} RETURNING id`;
-  return rows.length > 0;
+    FROM file WHERE id = ${id} AND revision = ${revision}
+      AND (${input.attachment?.name ?? null}::text IS NULL OR file.data IS NOT NULL) RETURNING id
+  ), consumed AS (
+    DELETE FROM team_note_upload_parts WHERE user_id = ${userId} AND upload_id = ${input.attachment?.uploadId ?? null}
+    AND EXISTS (SELECT FROM saved)
+  ) SELECT EXISTS (SELECT FROM saved) AS saved, EXISTS (SELECT FROM file WHERE data IS NOT NULL) AS has_file`;
+  return result.saved ? "saved" : input.attachment && !result.has_file ? "missing-file" : "conflict";
 }
 
 export async function deleteTeamNote(id: string, revision: number) {
